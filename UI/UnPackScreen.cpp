@@ -433,7 +433,7 @@ void UnPackScreen::CreateSettingsViews(UI::ViewGroup *parent, bool inPopup) {
 	switch (g_Config.iUnPackFormat) {
 	case (int)GamePacker::Format::CSO:
 	{
-		static const char *presets[] = { "Great", "PSP Compatible", "Max" };
+		static const char *presets[] = { "Best", "PSP Compatible", "Max" };
 		jobLockedViews_.push_back(parent->Add(new PopupMultiChoice(&g_Config.iCSOPreset, sy->T("Compression"), presets, 0, ARRAY_SIZE(presets), I18NCat::GAME, screenManager())));
 		break;
 	}

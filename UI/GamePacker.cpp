@@ -222,7 +222,7 @@ std::vector<Option> ListOptions(Container from) {
 		options.push_back(option);
 	};
 	add(Format::CSO, (int)CSOCompress::Preset::Max, ga->T("Max"), ga->T("PackDescCSOMax", "Zopfli, 256K blocks. Smallest, but slow to compress."));
-	add(Format::CSO, (int)CSOCompress::Preset::Great, ga->T("Great"), ga->T("PackDescCSOGreat", "libdeflate, 64K blocks. Almost as small, and fast."));
+	add(Format::CSO, (int)CSOCompress::Preset::Best, ga->T("Best"), ga->T("PackDescCSOBest", "libdeflate, 64K blocks. Small and fast."));
 	add(Format::CSO, (int)CSOCompress::Preset::PSPCompatible, ga->T("PSP Compatible"), ga->T("PackDescCSOPSP", "zlib, 2K blocks. Readable by PSP custom firmware."));
 	add(Format::CHD, (int)CHDCompress::Preset::LargeHunk, ga->T("Large Hunk"), ga->T("PackDescCHDLarge", "32K hunks. Smallest for most games."));
 	add(Format::CHD, (int)CHDCompress::Preset::SmallHunk, ga->T("Small Hunk"), ga->T("PackDescCHDSmall", "2K hunks. Smallest when a game repeats a lot of data."));

@@ -65,7 +65,7 @@ PresetSettings SettingsFor(Preset preset) {
 	case Preset::Max:
 		// The pre-check saves Zopfli's time on video and audio: about 1.3x faster for +0.007% in size.
 		return { 262144, false, true, true, 98.0 };
-	case Preset::Great:
+	case Preset::Best:
 		// 64K: only ~0.25% bigger than 256K, and each read of a new block inflates a quarter as much.
 		return { 65536, false, true, false, 0.0 };
 	case Preset::PSPCompatible:
