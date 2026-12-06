@@ -558,8 +558,8 @@ void TextureCacheCommon::NoteShadowDrawSlow() {
 	}
 
 	// The replacement (or dump) for this key doesn't cover what's drawn now. Look again at the next draw.
-	auto it = cache_.Map().find(b.cachekey);
-	if (it != cache_.Map().end() && it->second && it->second->replaceHash == b.hash) {
+	auto it = cache_.find(b.cachekey);
+	if (it != cache_.end() && it->second && it->second->replaceHash == b.hash) {
 		it->second->status |= TexStatus::HASH_RECHECK;
 		gstate_c.Dirty(DIRTY_TEXTURE_IMAGE);
 	}
@@ -867,8 +867,8 @@ TextureApplyResult TextureCacheCommon::ApplyTexture(bool doBind) {
 					shadowCarry_.oldHash = entry->replaceHash;
 					replacer_.NotifyShadowRekeyed(cachekey, entry->replaceHash);
 					ReleaseTexture(entry, true);
-					cache_.Erase(entryIter);
-					entryIter = cache_.Map().end();
+					cache_.erase(entryIter);
+					entryIter = cache_.end();
 					entry = nullptr;
 				} else if (skipHash || newFullHash != entry->fullhash) {
 					// The texture changed. Throw it in the secondary cache. Then we'll create a new entry later.
