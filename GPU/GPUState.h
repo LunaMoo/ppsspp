@@ -587,11 +587,12 @@ struct GPUStateCache {
 			Dirty(DIRTY_FRAGMENTSHADER_STATE | (is3D ? DIRTY_MIPBIAS : 0));
 		}
 	}
-	// renderScale: the framebuffer's texels per PSP pixel, for the bloom blur radius.
-	void SetTextureEffectBuffer(bool effect, int renderScale) {
-		if (effect != textureEffectBuffer || renderScale != textureEffectScale) {
+	// texelScale: the bound texture's texels per PSP pixel, for the bloom blur radius.
+	void SetTextureEffectBuffer(bool effect, bool overScene, float texelScale) {
+		if (effect != textureEffectBuffer || overScene != textureEffectOverScene || texelScale != textureEffectScale) {
 			textureEffectBuffer = effect;
-			textureEffectScale = renderScale;
+			textureEffectOverScene = overScene;
+			textureEffectScale = texelScale;
 			Dirty(DIRTY_TEX_ALPHA_MUL);  // Carries u_texNoSampling (TextureSamplingMode).
 		}
 	}
@@ -675,10 +676,12 @@ public:
 	bool truncateBilinear;
 	// The bound texture comes from a replacement pack, so texture sampling leaves it alone.
 	bool textureReplaced;
-	// The bound texture is a framebuffer the "Lower resolution for effects" size rule calls an effect buffer (see
-	// FramebufferManagerCommon::IsEffectFramebuffer), with that framebuffer's render scale.
+	// The bound texture is a framebuffer "Lower resolution for effects" calls an effect buffer (see
+	// FramebufferManagerCommon::IsEffectFramebuffer), and whether this draw puts it over the scene, which is what
+	// Smooth bloom blurs (IsBloomSource). With the bound texture's texels per PSP pixel.
 	bool textureEffectBuffer;
-	int textureEffectScale;
+	bool textureEffectOverScene;
+	float textureEffectScale;
 
 	// Cached 4x4 products of the matrices.
 	// Useful for culling and extracing the final Z from vertices (so we can check if clipping is needed).

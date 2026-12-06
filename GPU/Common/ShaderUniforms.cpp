@@ -114,9 +114,9 @@ float TextureSamplingMode() {
 		return 1.0f;
 	}
 	if (gstate_c.textureEffectBuffer) {
-		if (gstate_c.Use(GPU_USE_BLOOM_BLUR) && IsBloomComposite()) {
-			// Half a PSP pixel of radius per step, in the framebuffer's texels.
-			return 2.0f + (float)g_Config.iSmoothBloom * 0.5f * (float)gstate_c.textureEffectScale;
+		if (gstate_c.Use(GPU_USE_BLOOM_BLUR) && gstate_c.textureEffectOverScene && IsBloomComposite()) {
+			// Half a PSP pixel of radius per step, in the bound texture's texels.
+			return 2.0f + (float)g_Config.iSmoothBloom * 0.5f * gstate_c.textureEffectScale;
 		}
 		if (g_Config.bTexSamplingKeepEffectsSoft) {
 			return 1.0f;

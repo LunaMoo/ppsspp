@@ -124,10 +124,22 @@ bool FramebufferManagerCommon::IsEffectFramebuffer(const VirtualFramebuffer *vfb
 		return false;
 	}
 	// The Auto levels find effect buffers by how they're used, not by size.
-	if (bloomHack_ >= BLOOMHACK_AUTO) {
-		return IsEffectBuffer(vfb);
+	if (TracksEffectBuffers()) {
+		return IsEffectBuffer(vfb) || IsRamGlowSource(vfb);
 	}
 	return IsEffectSizedFramebuffer(vfb->bufferWidth, vfb->bufferHeight, bloomHack_ != 0 ? bloomHack_ : 2);
+}
+
+// What Smooth bloom blurs. The Auto levels also know when an effect buffer is drawn over the scene, so a bloom's
+// own passes between its buffers stay sharp. The size rule can't tell those apart.
+bool FramebufferManagerCommon::IsBloomSource(const VirtualFramebuffer *vfb) const {
+	if (!vfb || (vfb->usageFlags & FB_USAGE_COLOR_MIXED_DEPTH)) {
+		return false;
+	}
+	if (TracksEffectBuffers()) {
+		return IsEffectOverScene(vfb);
+	}
+	return IsEffectFramebuffer(vfb);
 }
 
 // Returns true if we need to stop the render thread
