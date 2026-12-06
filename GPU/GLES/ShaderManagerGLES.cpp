@@ -86,7 +86,7 @@ LinkedShader::LinkedShader(GLRenderManager *render, VShaderID VSID, Shader *vs, 
 	shaders.push_back(fs->shader);
 
 	std::vector<GLRProgram::Semantic> semantics;
-	semantics.reserve(7);
+	semantics.reserve(8);
 	semantics.push_back({ ATTR_POSITION, "position" });
 	semantics.push_back({ ATTR_TEXCOORD, "texcoord" });
 	if (useHWTransform_)
@@ -97,6 +97,7 @@ LinkedShader::LinkedShader(GLRenderManager *render, VShaderID VSID, Shader *vs, 
 	semantics.push_back({ ATTR_CPU_LIT1, "cpulit1" });
 	semantics.push_back({ ATTR_COLOR0, "color0" });
 	semantics.push_back({ ATTR_COLOR1, "color1" });
+	semantics.push_back({ ATTR_TEXCLAMP, "texclamp" });
 
 	std::vector<GLRProgram::UniformLocQuery> queries;
 	queries.push_back({ &u_tex, "tex" });
@@ -770,7 +771,7 @@ enum class CacheDetectFlags {
 };
 
 #define CACHE_HEADER_MAGIC 0x83277592
-#define CACHE_VERSION 54
+#define CACHE_VERSION 55
 
 struct CacheHeader {
 	uint32_t magic;
