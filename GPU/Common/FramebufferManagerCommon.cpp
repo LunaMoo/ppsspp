@@ -1590,6 +1590,13 @@ static bool SelfTextureReadRect(const VirtualFramebuffer *src, int flags, int *x
 	return true;
 }
 
+void FramebufferManagerCommon::BindColorTextureScaled(Draw::Framebuffer *fbo, const VirtualFramebuffer *framebuffer, int stage, int layer) {
+	draw_->BindFramebufferAsTexture(fbo, stage, Draw::Aspect::COLOR_BIT, layer);
+	if (stage == 0 && fbo && framebuffer->bufferWidth > 0) {
+		gstate_c.SetTextureScale((float)fbo->Width() / (float)framebuffer->bufferWidth);
+	}
+}
+
 bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualFramebuffer *framebuffer, int flags, int layer) {
 	if (!framebuffer->fbo || !useBufferedRendering_) {
 		draw_->BindTexture(stage, nullptr);
@@ -1631,13 +1638,13 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 				reuse = !knownRead || !readRect.Intersects(drawnSinceSelfTextureCopy_);
 			}
 			if (reuse) {
-				draw_->BindFramebufferAsTexture(currentFramebufferCopy_, stage, Draw::Aspect::COLOR_BIT, layer);
+				BindColorTextureScaled(currentFramebufferCopy_, framebuffer, stage, layer);
 				return true;
 			}
 		}
 		const bool maskRead = (flags & BINDFBCOLOR_MASK_READ) != 0;
 		if (maskRead && maskCopy_ && maskCopyVfb_ == framebuffer && maskCopyMask_ == gstate.getColorMask()) {
-			draw_->BindFramebufferAsTexture(maskCopy_, stage, Draw::Aspect::COLOR_BIT, layer);
+			BindColorTextureScaled(maskCopy_, framebuffer, stage, layer);
 			return true;
 		}
 
@@ -1666,7 +1673,7 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 			DrawnBounds copied{};
 			CopyFramebufferForColorTexture(&copyInfo, framebuffer, flags, layer, &partial, &copied);
 			RebindFramebuffer("After BindFramebufferAsColorTexture");
-			draw_->BindFramebufferAsTexture(renderCopy, stage, Draw::Aspect::COLOR_BIT, layer);
+			BindColorTextureScaled(renderCopy, framebuffer, stage, layer);
 
 			// A partial copy only if the texture stays in the PSP's texture cache (SelfTextureFitsCache()), and
 			// only for draws reading inside it.
@@ -1687,12 +1694,12 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 			gpuStats.perFrame.numCopiesForSelfTex++;
 		} else {
 			// Failed to get temp FBO? Weird.
-			draw_->BindFramebufferAsTexture(framebuffer->fbo, stage, Draw::Aspect::COLOR_BIT, layer);
+			BindColorTextureScaled(framebuffer->fbo, framebuffer, stage, layer);
 		}
 		return true;
 	} else if (framebuffer != currentRenderVfb_ || (flags & BINDFBCOLOR_FORCE_SELF) != 0) {
 		Draw::Framebuffer *fbo = framebuffer != currentRenderVfb_ ? EffectTextureFor(framebuffer, flags) : framebuffer->fbo;
-		draw_->BindFramebufferAsTexture(fbo, stage, Draw::Aspect::COLOR_BIT, layer);
+		BindColorTextureScaled(fbo, framebuffer, stage, layer);
 		return true;
 	} else {
 		// Here it's an error because for some reason skipCopy is true. That shouldn't really happen.

@@ -452,6 +452,8 @@ public:
 	// Otherwise it doesn't get called.
 	void NotifyBlockTransferAfter(u32 dstBasePtr, int dstStride, int dstX, int dstY, u32 srcBasePtr, int srcStride, int srcX, int srcY, int w, int h, int bpp, u32 skipDrawReason);
 
+	// Binds a texture for vfb and notes its scale for the texture clamp (gstate_c.SetTextureScale).
+	void BindColorTextureScaled(Draw::Framebuffer *fbo, const VirtualFramebuffer *framebuffer, int stage, int layer);
 	bool BindFramebufferAsColorTexture(int stage, VirtualFramebuffer *framebuffer, int flags, int layer);
 	// A draw into the current render target samples the color of src. Feeds the effect buffer detection.
 	// Effect buffers (FramebufferEffects.cpp): the calls from the rest of the GPU code.

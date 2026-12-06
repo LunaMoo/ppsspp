@@ -568,6 +568,13 @@ struct GPUStateCache {
 				Dirty(DIRTY_TEXCLAMP);
 		}
 	}
+	// Render pixels per texel of the bound framebuffer texture, for the clamp's half texel (CalcTexClamp).
+	void SetTextureScale(float scale) {
+		if (scale != curTextureScale) {
+			curTextureScale = scale;
+			Dirty(DIRTY_TEXCLAMP);
+		}
+	}
 	void SetTruncateBilinear(bool truncate) {
 		if (truncate != truncateBilinear) {
 			truncateBilinear = truncate;
@@ -661,6 +668,8 @@ public:
 	// Only applied when needShaderTexClamp = true.
 	int curTextureXOffset;
 	int curTextureYOffset;
+	// See SetTextureScale. 1 for anything but a framebuffer.
+	float curTextureScale;
 	bool curTextureIs3D;
 	// TruncateBilinear (compat.ini) is on and the current sampler filters linearly. See FS_BIT_TRUNCATE_BILINEAR.
 	bool truncateBilinear;
