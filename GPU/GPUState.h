@@ -482,13 +482,14 @@ enum : u32 {
 	GPU_USE_FRAGMENT_DEPTH_WRITE = FLAG_BIT(10),  // gl_FragDepth. GLES 2 doesn't have it.
 	// "16-bit color rounding" set to Smooth: the shader takes off the rounding's average loss instead of rounding.
 	GPU_USE_SMOOTH_16BIT_COLOR = FLAG_BIT(11),
-	// Free bit: 12
+	GPU_USE_TEX_SAMPLING = FLAG_BIT(12),  // Textures are read through a texture sampling shader (GetTextureSamplingShaderSource).
 	GPU_USE_16BIT_FORMATS = FLAG_BIT(13),
 	GPU_USE_DEPTH_CLAMP = FLAG_BIT(14),
 	GPU_USE_SAMPLER_LOD_CONTROL = FLAG_BIT(15),
 	GPU_USE_DEPTH_TEXTURE = FLAG_BIT(16),
-	// Free bit: 17
-	// Free bit: 18
+	GPU_USE_TEX_SAMPLING_BOUNDS = FLAG_BIT(17),  // Texture sampling stays inside each through-mode triangle's texture bounds (v_texbounds).
+	GPU_USE_BLOOM_BLUR = FLAG_BIT(18),  // Bloom composites (effect buffers drawn additively) get a wide blur (TextureSamplingMode).
+	// Free bits: none
 	GPU_USE_FRAMEBUFFER_ARRAYS = FLAG_BIT(19),
 	GPU_USE_FRAMEBUFFER_FETCH = FLAG_BIT(20),
 	GPU_USE_FULL_PRECISION_IN_FRAGMENT = FLAG_BIT(21),  // Required for the min-max/depthclamp in fragment shader stuff
@@ -579,6 +580,20 @@ struct GPUStateCache {
 			Dirty(DIRTY_FRAGMENTSHADER_STATE | (is3D ? DIRTY_MIPBIAS : 0));
 		}
 	}
+	// renderScale: the framebuffer's texels per PSP pixel, for the bloom blur radius.
+	void SetTextureEffectBuffer(bool effect, int renderScale) {
+		if (effect != textureEffectBuffer || renderScale != textureEffectScale) {
+			textureEffectBuffer = effect;
+			textureEffectScale = renderScale;
+			Dirty(DIRTY_TEX_ALPHA_MUL);  // Carries u_texNoSampling (TextureSamplingMode).
+		}
+	}
+	void SetTextureReplaced(bool replaced) {
+		if (replaced != textureReplaced) {
+			textureReplaced = replaced;
+			Dirty(DIRTY_TEX_ALPHA_MUL);  // Carries u_texNoSampling (TextureSamplingMode).
+		}
+	}
 	void SetTextureIsArray(bool isArrayTexture) {  // VK only
 		if (textureIsArray != isArrayTexture) {
 			textureIsArray = isArrayTexture;
@@ -649,6 +664,12 @@ public:
 	bool curTextureIs3D;
 	// TruncateBilinear (compat.ini) is on and the current sampler filters linearly. See FS_BIT_TRUNCATE_BILINEAR.
 	bool truncateBilinear;
+	// The bound texture comes from a replacement pack, so texture sampling leaves it alone.
+	bool textureReplaced;
+	// The bound texture is a framebuffer the "Lower resolution for effects" size rule calls an effect buffer (see
+	// FramebufferManagerCommon::IsEffectFramebuffer), with that framebuffer's render scale.
+	bool textureEffectBuffer;
+	int textureEffectScale;
 
 	// Cached 4x4 products of the matrices.
 	// Useful for culling and extracing the final Z from vertices (so we can check if clipping is needed).

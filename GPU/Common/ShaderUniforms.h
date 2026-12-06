@@ -42,10 +42,11 @@ struct alignas(16) UB_VS_FS_Base {
 	float texClamp[4];
 	float blendFixA[3]; float stencilReplaceValue;
 	float blendFixB[3]; float rotation;
+	float texNoSampling; float padding5[3];  // TextureSamplingMode().
 	// VR stuff is to go here, later. For normal drawing, we can then get away
 	// with just uploading the first X bytes of the struct (up to and including fogCoef).
 };
-static_assert(sizeof(UB_VS_FS_Base) <= 432, "UB_VS_FS_Base should be 432 bytes");
+static_assert(sizeof(UB_VS_FS_Base) <= 448, "UB_VS_FS_Base should be 448 bytes");
 
 static const char * const ub_baseStr =
 R"(  mat4 u_proj;
@@ -69,6 +70,7 @@ R"(  mat4 u_proj;
   vec4 u_texclamp;
   vec3 u_blendFixA; float u_stencilReplaceValue;
   vec3 u_blendFixB; float u_rotation;
+  float u_texNoSampling; float u_pad5a; float u_pad5b; float u_pad5c;
 )";
 
 // 512 bytes. Would like to shrink more. Some colors only have 8-bit precision and we expand
@@ -134,6 +136,11 @@ uint32_t PackDepalBits(bool pixelMapped);
 void DirtyDepalForDraw(bool pixelMapped);
 
 void UpdateFogCoef(const GEState &state, float fogCoef[2]);
+
+// u_texNoSampling: 0 = texture sampling with texture alpha, 0.5 = sampling with alpha as 1 (it can't change the
+// picture: no alpha test, and no blending that reads source alpha), 1 = no sampling (a replacement pack texture, or
+// an effect buffer with "Keep effects soft"), 2 + r = bloom blur of radius r texels instead (GPU_USE_BLOOM_BLUR).
+float TextureSamplingMode();
 
 // Computes u_texclamp and u_texclampoff. Only meaningful when gstate_c.needShaderTexClamp is set.
 void CalcTexClamp(float texClamp[4], float texClampOffset[2]);

@@ -75,6 +75,54 @@ void CalcTexClamp(float texClamp[4], float texClampOffset[2]) {
 	texClampOffset[1] = gstate_c.curTextureYOffset * invH;
 }
 
+// Whether the fragment's alpha can change the picture. The framebuffer's alpha is stencil on the PSP, so only
+// alpha test and blend factors reading source alpha can (min and max blending ignore the factors).
+static bool FragmentAlphaMatters() {
+	if (gstate.isAlphaTestEnabled()) {
+		return true;
+	}
+	if (!gstate.isAlphaBlendEnabled()) {
+		return false;
+	}
+	const GEBlendMode eq = gstate.getBlendEq();
+	if (eq == GE_BLENDMODE_MIN || eq == GE_BLENDMODE_MAX || eq == GE_BLENDMODE_ABSDIFF) {
+		return false;
+	}
+	const GEBlendSrcFactor a = gstate.getBlendFuncA();
+	const GEBlendDstFactor b = gstate.getBlendFuncB();
+	const bool aUsesSrcAlpha = a == GE_SRCBLEND_SRCALPHA || a == GE_SRCBLEND_INVSRCALPHA || a == GE_SRCBLEND_DOUBLESRCALPHA || a == GE_SRCBLEND_DOUBLEINVSRCALPHA;
+	const bool bUsesSrcAlpha = b == GE_DSTBLEND_SRCALPHA || b == GE_DSTBLEND_INVSRCALPHA || b == GE_DSTBLEND_DOUBLESRCALPHA || b == GE_DSTBLEND_DOUBLEINVSRCALPHA;
+	return aUsesSrcAlpha || bUsesSrcAlpha;
+}
+
+// A bloom composite: an effect buffer added onto the screen, with a fixed white destination factor (plain add) or
+// one minus the source color (screen blending).
+static bool IsBloomComposite() {
+	if (!gstate.isAlphaBlendEnabled() || gstate.getBlendEq() != GE_BLENDMODE_MUL_AND_ADD) {
+		return false;
+	}
+	const GEBlendDstFactor b = gstate.getBlendFuncB();
+	return (b == GE_DSTBLEND_FIXB && gstate.getFixB() == 0xFFFFFF) || b == GE_DSTBLEND_INVSRCCOLOR;
+}
+
+float TextureSamplingMode() {
+	if (gstate_c.textureReplaced) {
+		return 1.0f;
+	}
+	if (gstate_c.textureEffectBuffer) {
+		if (gstate_c.Use(GPU_USE_BLOOM_BLUR) && IsBloomComposite()) {
+			// Half a PSP pixel of radius per step, in the framebuffer's texels.
+			return 2.0f + (float)g_Config.iSmoothBloom * 0.5f * (float)gstate_c.textureEffectScale;
+		}
+		if (g_Config.bTexSamplingKeepEffectsSoft) {
+			return 1.0f;
+		}
+	}
+	// Where texture alpha can't change the picture, sampling keeps the colors as if it were 1: videos have alpha 0,
+	// and draw with blending that doesn't read it.
+	return FragmentAlphaMatters() ? 0.0f : 0.5f;
+}
+
 void BaseUpdateUniforms(UB_VS_FS_Base *ub, uint64_t dirtyUniforms, bool useBufferedRendering, bool pixelMapped) {
 	if (dirtyUniforms & DIRTY_TEXENV) {
 		Uint8x3ToFloat3(ub->texEnvColor, gstate.texenvcolor);
@@ -163,6 +211,7 @@ void BaseUpdateUniforms(UB_VS_FS_Base *ub, uint64_t dirtyUniforms, bool useBuffe
 		}
 		ub->texNoAlpha = doTextureAlpha ? 0.0f : 1.0f;
 		ub->texMul = gstate.isColorDoublingEnabled() ? 2.0f : 1.0f;
+		ub->texNoSampling = TextureSamplingMode();
 	}
 
 	if (dirtyUniforms & DIRTY_STENCILREPLACEVALUE) {
