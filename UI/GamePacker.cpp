@@ -41,6 +41,7 @@
 #include "UI/BackgroundAudio.h"
 #include "UI/GameInfoCache.h"
 #include "UI/GamePacker.h"
+#include "UI/UnPackScreen.h"
 
 namespace GamePacker {
 namespace {
@@ -83,23 +84,7 @@ void RunJob(Job *job) {
 	};
 	std::string error;
 	bool cancelled = false;
-	bool success;
-	if (job->toISO) {
-		success = CSOCompress::Extract(job->file, job->writeOutput, progress, &error, &cancelled);
-	} else {
-		switch (job->format) {
-		case Format::CHD:
-			success = CHDCompress::Compress(job->file, job->writeOutput, (CHDCompress::Preset)job->preset, progress, &error, &cancelled);
-			break;
-		case Format::PBP:
-			success = PBPCompress::Compress(job->file, job->writeOutput, (PBPCompress::Preset)job->preset, progress, &error, &cancelled);
-			break;
-		case Format::CSO:
-		default:
-			success = CSOCompress::Compress(job->file, job->writeOutput, (CSOCompress::Preset)job->preset, progress, &error, &cancelled);
-			break;
-		}
-	}
+	const bool success = Convert(job->file, job->writeOutput, job->toISO, job->format, job->preset, progress, &error, &cancelled);
 	if (!success && !cancelled) {
 		ERROR_LOG(Log::Loader, "GamePacker: Failed on %s: %s", job->file.c_str(), error.c_str());
 	}
@@ -136,14 +121,6 @@ Container ContainerOf(Format format) {
 	}
 }
 
-const char *ExtensionOf(Format format) {
-	switch (format) {
-	case Format::CHD: return ".chd";
-	case Format::PBP: return ".pbp";
-	default: return ".cso";
-	}
-}
-
 // Where an option puts its result, before looking at what's already there.
 Path FinalOutput(const Path &gamePath, const Path &file, Container from, const Option &option) {
 	const Container to = option.toISO ? Container::ISO : ContainerOf(option.format);
@@ -168,6 +145,29 @@ Path NumberedName(const Path &path) {
 }
 
 }  // namespace
+
+bool Convert(const Path &file, const Path &output, bool toISO, Format format, int preset, const CSOCompress::ProgressFunc &progress, std::string *error, bool *cancelled) {
+	if (toISO) {
+		return CSOCompress::Extract(file, output, progress, error, cancelled);
+	}
+	switch (format) {
+	case Format::CHD:
+		return CHDCompress::Compress(file, output, (CHDCompress::Preset)preset, progress, error, cancelled);
+	case Format::PBP:
+		return PBPCompress::Compress(file, output, (PBPCompress::Preset)preset, progress, error, cancelled);
+	case Format::CSO:
+	default:
+		return CSOCompress::Compress(file, output, (CSOCompress::Preset)preset, progress, error, cancelled);
+	}
+}
+
+const char *ExtensionOf(Format format) {
+	switch (format) {
+	case Format::CHD: return ".chd";
+	case Format::PBP: return ".pbp";
+	default: return ".cso";
+	}
+}
 
 Container DetectContainer(const Path &gamePath, Path *file) {
 	// Content URIs are fine too (Android's storage), only remote games aren't.
@@ -240,7 +240,7 @@ bool MustReplace(const Path &gamePath, const Option &option) {
 }
 
 bool CanStart() {
-	return !IsBusy() && !PSP_IsInited();
+	return !IsBusy() && !IsUnPackJobRunning() && !PSP_IsInited();
 }
 
 bool Start(const Path &gamePath, const Option &option, bool keepOriginal) {

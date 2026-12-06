@@ -280,6 +280,11 @@ public:
 	int iCHDPreset;  // CHDCompress::Preset: 0 = Large Hunk, 1 = Small Hunk, 2 = Quick Access
 	int iPBPPreset;  // PBPCompress::Preset: 0 = Max, 1 = PSP Compatible, 2 = Uncompressed
 	bool bPackKeepOriginal;
+	// Tools > Un/Pack.
+	int iUnPackFormat;  // GamePacker::Format, or 3 for ISO.
+	bool bUnPackIncludeSubfolders;
+	bool bUnPackRecompress;  // In a folder, also convert files already in the chosen format, with its preset.
+	bool bUnPackDeleteOriginals;
 	int iRemoteISOPort; // Also used for serving a local remote debugger.
 	std::string sLastRemoteISOServer;
 	int iLastRemoteISOPort;

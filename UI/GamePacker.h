@@ -64,7 +64,12 @@ std::vector<Option> ListOptions(Container from);
 // holds one EBOOT.PBP.
 bool MustReplace(const Path &gamePath, const Option &option);
 
-// Whether a pack can start now: no other job, and no game running.
+// Writes file (anything PPSSPP plays as a disc) to output as an ISO or in the given format. Blocking;
+// shared with the Un/Pack screen. Never overwrites, and leaves no partial output.
+bool Convert(const Path &file, const Path &output, bool toISO, Format format, int preset, const CSOCompress::ProgressFunc &progress, std::string *error, bool *cancelled);
+const char *ExtensionOf(Format format);
+
+// Whether a pack can start now: no other job (here or in Un/Pack), and no game running.
 bool CanStart();
 // Unless keepOriginal, the game's file is deleted once the new one is written. A name that's
 // taken (by the original, when it's kept, or by another file) gets a number added.

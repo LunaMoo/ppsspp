@@ -28,6 +28,7 @@
 #include "UI/SettingsPage.h"
 #include "UI/Settings/MainSettingsPages.h"
 #include "UI/SystemInfoScreen.h"
+#include "UI/UnPackScreen.h"
 #if defined(_WIN32) && !PPSSPP_PLATFORM(UWP)
 #include "Common/CommonWindows.h"
 #include "Windows/MainWindow.h"
@@ -83,6 +84,9 @@ void BuildToolsSettings(SettingsPage *page) {
 	// These were moved here so use the wrong translation objects, to avoid having to change all inis... This isn't a sustainable situation :P
 	page->Choice({ I18NCat::SAVEDATA, "Savedata Manager" }).OpensScreen().OnClick([host](UI::EventParams &) {
 		host->PageScreenManager()->push(new SavedataScreen(host->PageGamePath()));
+	});
+	page->Choice({ I18NCat::SYSTEM, "Un/Pack" }).OpensScreen().OnClick([host](UI::EventParams &) {
+		host->PageScreenManager()->push(new UnPackScreen(host->PageGamePath()));
 	});
 	page->Choice({ I18NCat::DEVELOPER, "System Information" }).OpensScreen().OnClick([host](UI::EventParams &) {
 		host->PageScreenManager()->push(new SystemInfoScreen(host->PageGamePath()));

@@ -473,6 +473,10 @@ static constexpr ConfigSetting generalSettings[] = {
 	ConfigSetting("CHDPreset", SETTING(g_Config, iCHDPreset), 1, CfgFlag::DEFAULT),
 	ConfigSetting("PBPPreset", SETTING(g_Config, iPBPPreset), 1, CfgFlag::DEFAULT),
 	ConfigSetting("PackKeepOriginal", SETTING(g_Config, bPackKeepOriginal), false, CfgFlag::DEFAULT),
+	ConfigSetting("UnPackFormat", SETTING(g_Config, iUnPackFormat), 1, CfgFlag::DEFAULT),
+	ConfigSetting("UnPackIncludeSubfolders", SETTING(g_Config, bUnPackIncludeSubfolders), false, CfgFlag::DEFAULT),
+	ConfigSetting("UnPackRecompress", SETTING(g_Config, bUnPackRecompress), false, CfgFlag::DEFAULT),
+	ConfigSetting("UnPackDeleteOriginals", SETTING(g_Config, bUnPackDeleteOriginals), false, CfgFlag::DEFAULT),
 	ConfigSetting("RemoteISOPort", SETTING(g_Config, iRemoteISOPort), 0, CfgFlag::DEFAULT)
 		.Label(I18NCat::REMOTEISO, "Local Server Port").Range(0, 65535, 100),
 	ConfigSetting("LastRemoteISOServer", SETTING(g_Config, sLastRemoteISOServer), "", CfgFlag::DEFAULT),

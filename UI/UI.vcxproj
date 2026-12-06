@@ -53,6 +53,7 @@
     <ClCompile Include="GamepadEmu.cpp" />
     <ClCompile Include="GameScreen.cpp" />
     <ClCompile Include="GamePacker.cpp" />
+    <ClCompile Include="UnPackScreen.cpp" />
     <ClCompile Include="GameSettingsScreen.cpp" />
     <ClCompile Include="GPUDriverTestScreen.cpp" />
     <ClCompile Include="IAPScreen.cpp" />
@@ -133,6 +134,7 @@
     <ClInclude Include="GamepadEmu.h" />
     <ClInclude Include="GameScreen.h" />
     <ClInclude Include="GamePacker.h" />
+    <ClInclude Include="UnPackScreen.h" />
     <ClInclude Include="GameSettingsScreen.h" />
     <ClInclude Include="CwCheatScreen.h" />
     <ClInclude Include="MemoryScannerScreen.h" />

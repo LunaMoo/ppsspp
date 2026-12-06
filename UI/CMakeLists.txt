@@ -88,6 +88,8 @@ list(APPEND UISource
 	GameScreen.cpp
 	GamePacker.h
 	GamePacker.cpp
+	UnPackScreen.h
+	UnPackScreen.cpp
 	GameSettingsScreen.h
 	GameSettingsScreen.cpp
 	DeveloperSettingsPages.h

@@ -79,6 +79,9 @@
     <ClCompile Include="..\..\UI\GamePacker.cpp">
       <Filter>Screens</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\UI\UnPackScreen.cpp">
+      <Filter>Screens</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\UI\GameScreen.cpp">
       <Filter>Screens</Filter>
     </ClCompile>
@@ -281,6 +284,9 @@
       <Filter>Screens</Filter>
     </ClInclude>
     <ClInclude Include="..\..\UI\GamePacker.h">
+      <Filter>Screens</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\UI\UnPackScreen.h">
       <Filter>Screens</Filter>
     </ClInclude>
     <ClInclude Include="..\..\UI\GameScreen.h">

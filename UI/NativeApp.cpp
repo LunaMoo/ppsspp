@@ -142,6 +142,7 @@
 #include "UI/ControlMappingScreen.h"
 #include "UI/VisualMappingScreen.h"
 #include "UI/GamePacker.h"
+#include "UI/UnPackScreen.h"
 #include "UI/DevScreens.h"
 #include "UI/DiscordIntegration.h"
 #include "UI/EmuScreen.h"
@@ -1386,6 +1387,7 @@ void NativeFrame(GraphicsContext *graphicsContext) {
 	g_GameManager.Update();
 
 	GamePacker::UpdateOnUIThread();
+	UpdateUnPackOnUIThread();
 
 	if (GetUIState() != UISTATE_INGAME) {
 		// Note: We do this from NativeFrame so that the graphics context is
@@ -2122,6 +2124,7 @@ void NativeShutdown() {
 
 	// A half-written image would be left behind otherwise.
 	GamePacker::Shutdown();
+	ShutdownUnPack();
 
 	// Saving before the load is done would drop what it hasn't read yet.
 	if (g_iconCacheLoad) {
