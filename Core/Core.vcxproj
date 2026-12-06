@@ -763,6 +763,15 @@
     <ClCompile Include="Util\PkgUnpack.cpp" />
     <ClCompile Include="..\ext\libdeflate\lib\deflate_compress.c" />
     <ClCompile Include="..\ext\libdeflate\lib\utils.c" />
+    <ClCompile Include="..\ext\zopfli\blocksplitter.c" />
+    <ClCompile Include="..\ext\zopfli\cache.c" />
+    <ClCompile Include="..\ext\zopfli\deflate.c" />
+    <ClCompile Include="..\ext\zopfli\hash.c" />
+    <ClCompile Include="..\ext\zopfli\katajainen.c" />
+    <ClCompile Include="..\ext\zopfli\lz77.c" />
+    <ClCompile Include="..\ext\zopfli\squeeze.c" />
+    <ClCompile Include="..\ext\zopfli\tree.c" />
+    <ClCompile Include="..\ext\zopfli\util.c" />
     <ClCompile Include="..\ext\flac\src\libFLAC\bitmath.c">
       <PreprocessorDefinitions>FLAC__NO_DLL;NDEBUG;HAVE_CONFIG_H;OGG_FOUND=0;FLAC__HAS_OGG=0;HAVE_LROUND=1;HAVE_INTTYPES_H;HAVE_STDBOOL_H;HAVE_STDINT_H;HAVE_STDIO_H;HAVE_STDLIB_H;HAVE_STRING_H;CPU_IS_BIG_ENDIAN=0;CPU_IS_LITTLE_ENDIAN=1;WORDS_BIGENDIAN=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>..\ext\flac\include;..\ext\flac\src\libFLAC\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -1259,6 +1268,17 @@
     <ClInclude Include="Util\PSARUnpack.h" />
     <ClInclude Include="Util\PkgUnpack.h" />
     <ClInclude Include="..\ext\libdeflate\libdeflate.h" />
+    <ClInclude Include="..\ext\zopfli\blocksplitter.h" />
+    <ClInclude Include="..\ext\zopfli\cache.h" />
+    <ClInclude Include="..\ext\zopfli\deflate.h" />
+    <ClInclude Include="..\ext\zopfli\hash.h" />
+    <ClInclude Include="..\ext\zopfli\katajainen.h" />
+    <ClInclude Include="..\ext\zopfli\lz77.h" />
+    <ClInclude Include="..\ext\zopfli\squeeze.h" />
+    <ClInclude Include="..\ext\zopfli\symbols.h" />
+    <ClInclude Include="..\ext\zopfli\tree.h" />
+    <ClInclude Include="..\ext\zopfli\util.h" />
+    <ClInclude Include="..\ext\zopfli\zopfli.h" />
     <ClInclude Include="..\ext\ipbp\include\ipbp\ipbp.hpp" />
     <ClInclude Include="..\ext\ipbp\src\util.h" />
     <ClInclude Include="..\ext\ipbp\src\crypto\aes.h" />

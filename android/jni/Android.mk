@@ -570,6 +570,15 @@ EXEC_AND_LIB_FILES := \
   $(SRC)/ext/xxhash.c \
   $(SRC)/ext/libdeflate/lib/deflate_compress.c \
   $(SRC)/ext/libdeflate/lib/utils.c \
+  $(SRC)/ext/zopfli/blocksplitter.c \
+  $(SRC)/ext/zopfli/cache.c \
+  $(SRC)/ext/zopfli/deflate.c \
+  $(SRC)/ext/zopfli/hash.c \
+  $(SRC)/ext/zopfli/katajainen.c \
+  $(SRC)/ext/zopfli/lz77.c \
+  $(SRC)/ext/zopfli/squeeze.c \
+  $(SRC)/ext/zopfli/tree.c \
+  $(SRC)/ext/zopfli/util.c \
   $(SRC)/ext/ipbp/src/ipbp_util.cpp \
   $(SRC)/ext/ipbp/src/convert.cpp \
   $(SRC)/ext/ipbp/src/crypto/aes.cpp \

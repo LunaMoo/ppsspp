@@ -85,6 +85,9 @@
     <Filter Include="Ext\libdeflate">
       <UniqueIdentifier>{5b0c7e1a-3d2f-4c8e-9a61-d4f0b2e7c913}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Ext\zopfli">
+      <UniqueIdentifier>{d8ed7539-6eff-5390-936b-520cba3fe96a}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Ext\flac">
       <UniqueIdentifier>{14324cca-257a-4b9b-b632-eac494920447}</UniqueIdentifier>
     </Filter>
@@ -543,6 +546,33 @@
     </ClCompile>
     <ClCompile Include="..\ext\libdeflate\lib\utils.c">
       <Filter>Ext\libdeflate</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\blocksplitter.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\cache.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\deflate.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\hash.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\katajainen.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\lz77.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\squeeze.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\tree.c">
+      <Filter>Ext\zopfli</Filter>
+    </ClCompile>
+    <ClCompile Include="..\ext\zopfli\util.c">
+      <Filter>Ext\zopfli</Filter>
     </ClCompile>
     <ClCompile Include="..\ext\flac\src\libFLAC\bitmath.c">
       <Filter>Ext\flac</Filter>
@@ -2006,6 +2036,39 @@
     </ClInclude>
     <ClInclude Include="..\ext\libdeflate\libdeflate.h">
       <Filter>Ext\libdeflate</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\blocksplitter.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\cache.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\deflate.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\hash.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\katajainen.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\lz77.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\squeeze.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\symbols.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\tree.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\util.h">
+      <Filter>Ext\zopfli</Filter>
+    </ClInclude>
+    <ClInclude Include="..\ext\zopfli\zopfli.h">
+      <Filter>Ext\zopfli</Filter>
     </ClInclude>
     <ClInclude Include="..\ext\ipbp\include\ipbp\ipbp.hpp">
       <Filter>Ext\ipbp</Filter>

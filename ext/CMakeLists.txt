@@ -67,6 +67,22 @@ add_library(xxhash STATIC
 	xxhash.h
 )
 
+# Zopfli's deflate encoder, for the CSO Max preset (Core/FileSystems/CSOCompress.cpp).
+add_library(zopfli STATIC
+	zopfli/blocksplitter.c
+	zopfli/cache.c
+	zopfli/deflate.c
+	zopfli/hash.c
+	zopfli/katajainen.c
+	zopfli/lz77.c
+	zopfli/squeeze.c
+	zopfli/tree.c
+	zopfli/util.c
+)
+if(NOT MSVC)
+	target_link_libraries(zopfli m)
+endif()
+
 # Only the deflate encoder, for writing CSO files (Core/FileSystems/CSOCompress.cpp).
 add_library(libdeflate STATIC
 	libdeflate/lib/deflate_compress.c

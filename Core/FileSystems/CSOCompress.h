@@ -27,9 +27,11 @@
 // with no temporary file. The presets match maxcso's (LunaMoo/maxcso).
 namespace CSOCompress {
 
+// Values are stored in the config (iCSOPreset).
 enum class Preset {
-	Best = 0,           // libdeflate level 12, 64K blocks. Small, fast to compress and quick to read.
+	Great = 0,          // libdeflate level 12, 64K blocks. Small, fast to compress and quick to read.
 	PSPCompatible = 1,  // zlib level 9, 2K blocks: what every PSP custom firmware reads.
+	Max = 2,            // Zopfli, skipped on blocks libdeflate can't shrink below 98%; 256K blocks. Slow.
 };
 
 // Return false to cancel.

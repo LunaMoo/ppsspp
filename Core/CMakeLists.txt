@@ -757,7 +757,7 @@ endif()
 
 list(APPEND CoreExtraLibs armips)
 
-target_link_libraries(Core GPU Common chdr kirk cityhash sfmt19937 xbrz xxhash libdeflate flac ipbp rcheevos at3_standalone lua
+target_link_libraries(Core GPU Common chdr kirk cityhash sfmt19937 xbrz xxhash libdeflate zopfli flac ipbp rcheevos at3_standalone lua
 	aemu_postoffice_client aemu_postoffice_server ${CoreExtraLibs} ${CMAKE_DL_LIBS})
 # The CHD writer's LZMA encoder.
 target_link_libraries(Core lzma_encoder)
