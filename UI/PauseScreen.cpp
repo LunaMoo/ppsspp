@@ -139,8 +139,8 @@ protected:
 		if (undoButton) {
 			grid->Add(undoButton)->OnClick.Handle(this, &ScreenshotViewScreen::OnUndoState);
 		}
-		grid->Add(new Choice(di->T("Back"), ImageID("I_CHEVRON_LEFT")))->OnClick.Handle<UIScreen>(this, &UIScreen::OnBack);
 		grid->Add(new Choice(di->T("Rename state"), ImageID("I_EDIT_TEXT")))->OnClick.Handle(this, &ScreenshotViewScreen::OnChangeState);
+		grid->Add(new Choice(di->T("Back"), ImageID("I_CHEVRON_LEFT")))->OnClick.Handle<UIScreen>(this, &UIScreen::OnBack);
 		grid->SetRoundCorners();
 	}
 
@@ -271,6 +271,8 @@ private:
 SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::LayoutParams *layoutParams) : UI::LinearLayout(ORIENT_HORIZONTAL, layoutParams), slot_(slot), saveStatePrefix_(saveStatePrefix) {
 	using namespace UI;
 
+	SetRoundCorners();
+
 	screenshotFilename_ = SaveState::GenerateSaveSlotPath(saveStatePrefix_, slot, SaveState::SCREENSHOT_EXTENSION);
 
 	std::string number = StringFromFormat("%d", slot + 1);
@@ -336,7 +338,7 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 		}
 
 		if (!dateStr.empty()) {
-			TextView *dateView = new TextView(dateStr, new LinearLayoutParams(0.0, Gravity::G_VCENTER));
+			TextView *dateView = new TextView(dateStr, new LinearLayoutParams(0.0, Gravity::G_VCENTER, Margins(12, 4, 0, 0)));
 			dateView->SetSmall(true);
 			lines->Add(dateView)->SetShadow(true);
 		}
@@ -351,8 +353,8 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 
 void SaveSlotView::Draw(UIContext &dc) {
 	if (g_Config.iCurrentStateSlot == slot_) {
-		dc.FillRect(UI::Drawable(0x70000000), GetBounds().Expand(3));
-		dc.FillRect(UI::Drawable(0x70FFFFFF), GetBounds().Expand(3));
+		dc.FillRoundRect(UI::Drawable(0x70000000), GetBounds(), dc.GetTheme().choiceRoundRadius);
+		dc.FillRoundRect(UI::Drawable(0x70FFFFFF), GetBounds(), dc.GetTheme().choiceRoundRadius);
 	}
 	UI::LinearLayout::Draw(dc);
 }
@@ -461,9 +463,10 @@ void GamePauseScreen::CreateSavestateControls(UI::LinearLayout *leftColumnItems,
 
 	using namespace UI;
 
-	leftColumnItems->SetSpacing(10.0);
+	leftColumnItems->SetSpacing(0.0);
 	for (int i = 0; i < g_Config.iSaveStateSlotCount; i++) {
-		SaveSlotView *slot = leftColumnItems->Add(new SaveSlotView(saveStatePrefix_, i, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Gravity::G_HCENTER, Margins(0,0,0,0))));
+		SaveSlotView *slot = leftColumnItems->Add(new SaveSlotView(saveStatePrefix_, i, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Gravity::G_HCENTER, Margins(0))));
+		slot->SetPadding(Margins(6));
 		slot->OnStateLoaded.Handle(this, &GamePauseScreen::OnState);
 		slot->OnStateSaved.Handle(this, &GamePauseScreen::OnState);
 		slot->OnLoadRequested.Add([this](UI::EventParams &e) {
@@ -553,8 +556,8 @@ void GamePauseScreen::CreateViews() {
 
 	const bool portrait = GetDeviceOrientation() == DeviceOrientation::Portrait;
 
-	Margins scrollMargins(12, 10, 12, 0);
-	Margins actionMenuMargins(0, 10, 15, 0);
+	Margins scrollMargins(12, 12, 12, 0);
+	Margins actionMenuMargins(0, 12, 15, 0);
 	auto gr = GetI18NCategory(I18NCat::GRAPHICS);
 	auto pa = GetI18NCategory(I18NCat::PAUSE);
 	auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
@@ -612,10 +615,10 @@ void GamePauseScreen::CreateViews() {
 		const InfraDNSConfig &dnsConfig = GetInfraDNSConfig();
 		LinearLayout *networkInfo = saveDataScrollItems->Add(new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 0))));
 		if (dnsConfig.loaded && __NetApctlConnected()) {
-			networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2", nw->T("Network connected"), nw->T("Infrastructure")), ""));
+			networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2", nw->T("Network connected"), nw->T("Infrastructure")), ""))->SetRoundCorners();
 
 			if (dnsConfig.state == InfraGameState::NotWorking) {
-				networkInfo->Add(new NoticeView(NoticeLevel::WARN, nw->T("Some network functionality in this game is not working"), ""));
+				networkInfo->Add(new NoticeView(NoticeLevel::WARN, nw->T("Some network functionality in this game is not working"), ""))->SetRoundCorners();
 				if (!dnsConfig.workingIDs.empty()) {
 					std::string str(nw->T("Other versions of this game that should work:"));
 					for (auto &id : dnsConfig.workingIDs) {
@@ -625,7 +628,7 @@ void GamePauseScreen::CreateViews() {
 					networkInfo->Add(new TextView(str));
 				}
 			} else if (dnsConfig.state == InfraGameState::Unknown) {
-				networkInfo->Add(new NoticeView(NoticeLevel::WARN, nw->T("Network functionality in this game is not guaranteed"), ""));
+				networkInfo->Add(new NoticeView(NoticeLevel::WARN, nw->T("Network functionality in this game is not guaranteed"), ""))->SetRoundCorners();
 			}
 			if (!dnsConfig.revivalTeam.empty()) {
 				networkInfo->Add(new TextView(std::string(nw->T("Infrastructure server provided by:"))));
@@ -644,19 +647,20 @@ void GamePauseScreen::CreateViews() {
 			// If we have it (thanks to the server list), add more metadata about the connected ad-hoc server here.
 			AdhocServerListEntry entry{};
 			if (AdhocGetServerByHost(g_Config.sProAdhocServer, &entry)) {
-				networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2", nw->T("AdHoc server"), nw->T("Connected")), ""));
+				networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2", nw->T("AdHoc server"), nw->T("Connected")), ""))->SetRoundCorners();
 				Choice *status = networkInfo->Add(new Choice(ApplySafeSubstitutions(nw->T("Server status: %1"), entry.name), new LinearLayoutParams(WRAP_CONTENT, ITEM_HEIGHT)));
 				status->SetIconLeft(ImageID("I_INFO"));
 				status->OnClick.Add([this, entry](UI::EventParams &) {
 					screenManager()->push(new AdhocServerInfoScreen(entry));
 				});
+				status->SetRoundCorners();
 			} else {
 				// Awkwardly re-using a string here
-				networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2 (%3)", nw->T("AdHoc server"), nw->T("Connected"), g_Config.sProAdhocServer), ""));
+				networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, ApplySafeSubstitutions("%1: %2 (%3)", nw->T("AdHoc server"), nw->T("Connected"), g_Config.sProAdhocServer), ""))->SetRoundCorners();
 			}
 		} else {
 			// Hm, other kind of network connection, maybe plain sockets.
-			networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, nw->T("Network connected"), ""));
+			networkInfo->Add(new NoticeView(NoticeLevel::SUCCESS, nw->T("Network connected"), ""))->SetRoundCorners();
 		}
 	}
 
@@ -669,7 +673,7 @@ void GamePauseScreen::CreateViews() {
 	if (showSavestateControls) {
 		if (PSP_CoreParameter().compat.flags().SaveStatesNotRecommended) {
 			LinearLayout *horiz = saveDataScrollItems->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT)));
-			horiz->Add(new NoticeView(NoticeLevel::WARN, pa->T("Using save states is not recommended in this game"), "", new LinearLayoutParams(1.0f)));
+			horiz->Add(new NoticeView(NoticeLevel::WARN, pa->T("Using save states is not recommended in this game"), "", new LinearLayoutParams(1.0f)))->SetRoundCorners();
 			horiz->Add(new Choice(di->T("More info"), ImageID("I_LINK_OUT_QUESTION"), new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)))->OnClick.Add([](UI::EventParams &e) {
 				System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://www.ppsspp.org/docs/troubleshooting/save-state-time-warps/");
 			});
@@ -695,7 +699,7 @@ void GamePauseScreen::CreateViews() {
 
 		// And tack on an explanation for why savestate options are not available.
 		if (!achievementsAllowSavestates) {
-			saveDataScrollItems->Add(new NoticeView(NoticeLevel::INFO, ac->T("Save states not available in Hardcore Mode"), ""));
+			saveDataScrollItems->Add(new NoticeView(NoticeLevel::INFO, ac->T("Save states not available in Hardcore Mode"), ""))->SetRoundCorners();
 		}
 
 		if (PSP_CoreParameter().fileType == IdentifiedFileType::PPSSPP_GE_DUMP) {
@@ -730,8 +734,8 @@ void GamePauseScreen::CreateViews() {
 		root_->Add(buttonColumnScroll);
 	}
 
-	LinearLayout *rightColumnItems = new ChoiceGroupList();
-	rightColumnItems->SetPadding(Margins(0, 0, 12, 12));
+	ChoiceGroupList *rightColumnItems = new ChoiceGroupList();
+	rightColumnItems->SetPadding(Margins(portrait ? 12 : 0, 0, 12, 12));
 	rightColumnItems->SetSpacing(12.0f);
 
 	buttonColumn->Add(rightColumnItems);
@@ -790,6 +794,15 @@ void GamePauseScreen::CreateViews() {
 	mainGroup->Add(new Choice(gr->T("Display layout & effects"), ImageID("I_DISPLAY")))->OnClick.Add([this](UI::EventParams &) -> void {
 		screenManager()->push(new DisplayLayoutScreen(gamePath_));
 	});
+	// The same condition as for the VR settings tab.
+	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_VR || g_Config.bForceVR) {
+		auto ms = GetI18NCategory(I18NCat::MAINSETTINGS);
+		mainGroup->Add(new Choice(ms->T("VR"), ImageID("I_VR")))->OnClick.Add([this](UI::EventParams &) {
+			GameSettingsScreen *settings = new GameSettingsScreen(gamePath_);
+			settings->OpenVRSettings();
+			screenManager()->push(settings);
+		});
+	}
 	if (g_Config.bShowTouchControls) {
 		mainGroup->Add(new Choice(co->T("Edit touch control layout"), ImageID("I_CONTROLLER")))->OnClick.Add([this](UI::EventParams &) -> void {
 			screenManager()->push(new TouchControlLayoutScreen(gamePath_));

@@ -198,7 +198,6 @@ android {
 			dimension = "variant"
 			externalNativeBuild {
 				cmake {
-					// **FIXED**: Using simple "listOf"
 					arguments.addAll(listOf(
 						"-DANDROID=true",
 						"-DANDROID_PLATFORM=android-21",

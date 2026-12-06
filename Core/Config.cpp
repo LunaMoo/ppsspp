@@ -405,6 +405,8 @@ static constexpr ConfigSetting generalSettings[] = {
 	ConfigSetting("DefaultTab", SETTING(g_Config, iDefaultTab), 0, CfgFlag::DEFAULT),
 	ConfigSetting("DisableHLEFlags", SETTING(g_Config, iDisableHLE), 0, CfgFlag::PER_GAME | CfgFlag::REPORT),
 	ConfigSetting("ForceEnableHLEFlags", SETTING(g_Config, iForceEnableHLE), 0, CfgFlag::PER_GAME | CfgFlag::REPORT),
+	ConfigSetting("LLEUtilityDialogs", SETTING(g_Config, bLLEUtilityDialogs), false, CfgFlag::PER_GAME | CfgFlag::REPORT)
+		.Label(I18NCat::DEVELOPER, "Use the firmware's utility dialogs (experimental, partial)"),
 
 	ConfigSetting("ScreenshotMode", SETTING(g_Config, iScreenshotMode), 0, CfgFlag::DEFAULT)
 		.Label(I18NCat::SYSTEM, "Screenshot mode").Choices(screenshotModeNames),
@@ -939,7 +941,7 @@ static int DefaultAnalogAltSpeedPercent() {
 	return LegacyFpsLimitToPercent(g_Config.iLegacyAnalogFpsLimit);
 }
 
-static constexpr const char *externalDisplayNames[] = { "Show the game", "Mirror the screen" };
+static constexpr const char *externalDisplayNames[] = { "Show the game", "Mirror / Off" };
 static constexpr const char *gpuBackendNames[] = { "OpenGL", "Direct3D 9", "Direct3D 11", "Vulkan", "Metal" };
 static constexpr const char *msaaLevelNames[] = { "Off", "2x", "4x", "8x", "16x" };
 static constexpr const char *androidHwScaleNames[] = { "Native device resolution", "Same as Rendering resolution", "1x PSP", "2x PSP", "3x PSP", "4x PSP", "5x PSP" };
@@ -1806,9 +1808,11 @@ void Config::UpdateIniLocation(const char *iniFileName, const char *controllerIn
 	const char *ppssppIniFilename = IsVREnabled() ? "ppssppvr.ini" : "ppsspp.ini";
 	const char *controlsIniFilename = IsVREnabled() ? "controlsvr.ini" : "controls.ini";
 
+	// The default files go straight in the search path. FindConfigFile would also check that they exist, which
+	// nothing here uses, and with a memory stick on a content URI each check is a slow call at startup.
 	bool exists;
-	iniFilename_ = FindConfigFile(searchPath_, useIniFilename ? iniFileName : ppssppIniFilename, &exists);
-	controllerIniFilename_ = FindConfigFile(searchPath_, useControllerIniFilename ? controllerIniFilename : controlsIniFilename, &exists);
+	iniFilename_ = useIniFilename ? FindConfigFile(searchPath_, iniFileName, &exists) : searchPath_ / ppssppIniFilename;
+	controllerIniFilename_ = useControllerIniFilename ? FindConfigFile(searchPath_, controllerIniFilename, &exists) : searchPath_ / controlsIniFilename;
 }
 
 bool Config::LoadAppendedConfig(bool save) {
@@ -2140,9 +2144,8 @@ bool Config::Save(const char *saveReason) {
 		if (!IsGameSpecific()) {
 			// These settings can be game specific, and so are handled in SaveGameConfig().
 			IniFile controllerIniFile;
-			if (!controllerIniFile.Load(controllerIniFilename_)) {
-				ERROR_LOG(Log::Config, "Error saving controller config - can't read ini first '%s'", controllerIniFilename_.c_str());
-			}
+			// Keeps what's in the file already. It doesn't exist yet on the first run, which is fine.
+			controllerIniFile.Load(controllerIniFilename_);
 			KeyMap::SaveToIni(controllerIniFile);
 			if (!controllerIniFile.Save(controllerIniFilename_)) {
 				ERROR_LOG(Log::Config, "Error saving config - can't write ini '%s'", controllerIniFilename_.c_str());
@@ -2272,7 +2275,7 @@ bool Config::SupportsUpgradeCheck() const {
 
 #if 0  // DO NOT COMMIT WITH THIS SET TO 1.
 // Use for debugging the version check without messing with the server
-#define NEW_VERSION_OVERRIDE "v1.100.3-gaaaaaaaaa"
+#define NEW_VERSION_OVERRIDE "v3.100.3-gaaaaaaaaa"
 constexpr int UPDATE_CHECK_FREQ = 1;
 #else
 constexpr int UPDATE_CHECK_FREQ = 5;

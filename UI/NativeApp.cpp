@@ -101,6 +101,7 @@
 #include "Common/GPU/ShaderTranslation.h"
 #include "Common/VR/PPSSPPVR.h"
 #include "Common/Thread/ThreadManager.h"
+#include "Common/Thread/Promise.h"
 #include "Common/Audio/AudioBackend.h"
 #include "Common/UI/PopupScreens.h"
 #include "Core/CmdLine.h"
@@ -154,6 +155,7 @@
 #include "UI/MiscScreens.h"
 #include "UI/MemStickScreen.h"
 #include "UI/StorageTestScreen.h"
+#include "UI/Store.h"
 #include "UI/OnScreenDisplay.h"
 #include "UI/SettingsPage.h"
 #include "UI/RemoteISOScreen.h"
@@ -505,6 +507,9 @@ AudioBackend *g_audioBackend = nullptr;
 
 std::thread *graphicsLoadThread;
 
+// Read on an IO thread, since it's on the memory stick (often a content URI) and nothing needs it at startup.
+static Promise<bool> *g_iconCacheLoad;
+
 // globals
 Path boot_filename;
 
@@ -532,6 +537,23 @@ void PostLoadConfig() {
 #if !PPSSPP_PLATFORM(WINDOWS) || PPSSPP_PLATFORM(UWP)
 	CreateSysDirectories();
 #endif
+}
+
+void ReloadConfigInPlace() {
+	// The graphics context was created for the backend that's running, and switching needs a restart. Keep
+	// g_Config pointing at it, or anything checking the config (like screenshots' flip) gets it wrong.
+	const int gpuBackend = g_Config.iGPUBackend;
+	// The folders aren't in the ini. Keep them as they are, even if the command line set others at startup:
+	// this can be a switch to a memory stick the user just picked.
+	const Path memStickDirectory = g_Config.memStickDirectory;
+	const Path nandRootDirectory = g_Config.nandRootDirectory;
+	g_Config.Load(g_cmdLineOptions.configFilename.c_str(), g_cmdLineOptions.controlsConfigFilename.c_str());
+	PostLoadConfig();
+	// The load reset what the command line set.
+	g_cmdLineOptions.ApplyToConfig();
+	g_Config.iGPUBackend = gpuBackend;
+	g_Config.memStickDirectory = memStickDirectory;
+	g_Config.nandRootDirectory = nandRootDirectory;
 }
 
 static void CheckFailedGPUBackends() {
@@ -914,7 +936,10 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 	// Enable basic logging for any kind of mobile device, since LogManager doesn't.
 	// The MOBILE_DEVICE/_DEBUG condition matches LogManager.cpp.
 	// TODO: Why not use stdio?
-	g_logManager.EnableOutput(LogOutput::Printf);
+	// Not on top of Stdio (the SDL build turns that on): both write each line to stderr.
+	if (!(g_logManager.GetOutputsEnabled() & LogOutput::Stdio)) {
+		g_logManager.EnableOutput(LogOutput::Printf);
+	}
 #endif
 
 	if (System_GetPropertyBool(SYSPROP_SUPPORTS_PERMISSIONS)) {
@@ -931,12 +956,17 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 		SaveState::Load(Path(cmdLineOptions.stateToLoad.value()), -1, &ShowMessageAfterSaveStateAction);
 	}
 
-	if (g_Config.bAchievementsEnable) {
-		FILE *iconCacheFile = File::OpenCFile(GetSysDirectory(DIRECTORY_CACHE) / "icon.cache", "rb");
-		if (iconCacheFile) {
-			g_iconCache.LoadFromFile(iconCacheFile);
+	if (g_Config.bAchievementsEnable && !g_iconCacheLoad) {
+		const Path iconCachePath = GetSysDirectory(DIRECTORY_CACHE) / "icon.cache";
+		g_iconCacheLoad = Promise<bool>::Spawn(&g_threadManager, [iconCachePath]() {
+			FILE *iconCacheFile = File::OpenCFile(iconCachePath, "rb");
+			if (!iconCacheFile) {
+				return false;
+			}
+			const bool success = g_iconCache.LoadFromFile(iconCacheFile);
 			fclose(iconCacheFile);
-		}
+			return success;
+		}, TaskType::IO_BLOCKING);
 	}
 
 	g_DownloadManager.SetCacheDir(GetSysDirectory(DIRECTORY_APP_CACHE));
@@ -966,7 +996,12 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 			g_screenManager->switchScreen(new MainScreen());
 			g_screenManager->push(new ColorTestScreen());
 		} else if (equals(cmdLineOptions.startScreen.value(), "gamesettings")) {
-			g_screenManager->switchScreen(new LogoScreen(AfterLogoScreen::TO_GAME_SETTINGS));
+			if (skipLogo && boot_filename.empty()) {
+				g_screenManager->switchScreen(new MainScreen());
+				g_screenManager->push(new GameSettingsScreen(Path()));
+			} else {
+				g_screenManager->switchScreen(new LogoScreen(AfterLogoScreen::TO_GAME_SETTINGS));
+			}
 		} else if (equals(cmdLineOptions.startScreen.value(), "developertools")) {
 			g_screenManager->switchScreen(new MainScreen());
 			GameSettingsScreen *settings = new GameSettingsScreen(Path());
@@ -994,6 +1029,9 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 		} else if (equals(cmdLineOptions.startScreen.value(), "visualmapping")) {
 			g_screenManager->switchScreen(new MainScreen());
 			g_screenManager->push(new VisualMappingScreen(Path()));
+		} else if (equals(cmdLineOptions.startScreen.value(), "store")) {
+			g_screenManager->switchScreen(new MainScreen());
+			g_screenManager->push(new StoreScreen());
 		} else {
 			WARN_LOG(Log::System, "Unknown start screen '%s'", cmdLineOptions.startScreen.value().c_str());
 			g_screenManager->switchScreen(new LogoScreen(AfterLogoScreen::DEFAULT));
@@ -1015,7 +1053,7 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 		}
 	} else if (skipLogo && !boot_filename.empty()) {
 		INFO_LOG(Log::System, "Launching EmuScreen with boot filename '%s'", boot_filename.c_str());
-		g_screenManager->switchScreen(new EmuScreen(boot_filename, boot_mountIso));
+		g_screenManager->switchScreen(new EmuScreen(boot_filename, boot_mountIso, g_cmdLineOptions.UmdAutoboot()));
 	} else if (!skipLogo) {
 		g_screenManager->switchScreen(new LogoScreen(AfterLogoScreen::DEFAULT));
 	} else {
@@ -1311,6 +1349,24 @@ void NativeFrame(GraphicsContext *graphicsContext) {
 	}
 
 	double startTime = time_now_d();
+
+	// --screenshot-save: one screenshot of the window's contents, then exit.
+	if (g_cmdLineOptions.screenshotFilenameSave.has_value()) {
+		static double firstFrameTime = 0.0;
+		if (firstFrameTime == 0.0) {
+			firstFrameTime = startTime;
+		}
+		if (startTime - firstFrameTime >= g_cmdLineOptions.screenshotDelay.value_or(0.5)) {
+			const Path path(g_cmdLineOptions.screenshotFilenameSave.value());
+			g_cmdLineOptions.screenshotFilenameSave.reset();
+			ScheduleScreenshot(path, ScreenshotFormat::PNG, ScreenshotType::Output, -1, [path](ScreenshotResult result) {
+				if (result != ScreenshotResult::Success) {
+					ERROR_LOG(Log::System, "Failed to save screenshot to '%s'", path.c_str());
+				}
+				System_ExitApp();
+			});
+		}
+	}
 
 	ProcessWheelRelease(NKCODE_EXT_MOUSEWHEEL_UP, startTime, false);
 	ProcessWheelRelease(NKCODE_EXT_MOUSEWHEEL_DOWN, startTime, false);
@@ -1622,16 +1678,8 @@ bool HandleGlobalMessage(UIMessage message, const std::string &value) {
 		CreateSysDirectories();
 		// We must have failed to load the config before, so load it now to avoid overwriting the old config
 		// with a freshly generated one.
-		// NOTE: If graphics backend isn't what's in the config (due to error fallback, or not matching the default
-		// and then getting permission), it will get out of sync. So we save and restore g_Config.iGPUBackend.
-		// Ideally we should simply reinitialize graphics to the mode from the config, but there are potential issues.
-		int gpuBackend = g_Config.iGPUBackend;
 		INFO_LOG(Log::IO, "Reloading config after storage permission grant.");
-		g_Config.Reload();
-		PostLoadConfig();
-		// The reload reset what the command line set.
-		g_cmdLineOptions.ApplyToConfig();
-		g_Config.iGPUBackend = gpuBackend;
+		ReloadConfigInPlace();
 		return true;
 	} else if (message == UIMessage::APP_RESUMED || message == UIMessage::GOT_FOCUS) {
 		// Assume that the user may have modified things.
@@ -2074,6 +2122,13 @@ void NativeShutdown() {
 
 	// A half-written image would be left behind otherwise.
 	GamePacker::Shutdown();
+
+	// Saving before the load is done would drop what it hasn't read yet.
+	if (g_iconCacheLoad) {
+		g_iconCacheLoad->BlockUntilReady();
+		delete g_iconCacheLoad;
+		g_iconCacheLoad = nullptr;
+	}
 
 	if (g_Config.bAchievementsEnable) {
 		FILE *iconCacheFile = File::OpenCFile(GetSysDirectory(DIRECTORY_CACHE) / "icon.cache", "wb");

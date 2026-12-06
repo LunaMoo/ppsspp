@@ -34,6 +34,8 @@
 #include "Core/HLE/sceKernelMemory.h"
 #include "Core/HLE/sceKernelModule.h"
 
+BlockAllocator *g_elfAllocatorOverride = nullptr;
+
 const char *ElfReader::GetSectionName(int section) const {
 	if (sections[section].sh_type == SHT_NULL)
 		return nullptr;
@@ -121,6 +123,11 @@ bool ElfReader::LoadRelocations(const Elf32_Rel *rels, int numRelocs) {
 			u32 addr = rels[r].r_offset;
 
 			int type = info & 0xf;
+			// R_MIPS_NONE changes nothing, so its address doesn't matter. Ultraman Fighting
+			// Evolution 0 has many at misaligned addresses.
+			if (type == R_MIPS_NONE) {
+				continue;
+			}
 
 			// Often: 0 = code, 1 = data.
 			int readwrite = (info >> 8) & 0xff;
@@ -168,7 +175,7 @@ bool ElfReader::LoadRelocations(const Elf32_Rel *rels, int numRelocs) {
 			int relative = (info >> 16) & 0xff;
 
 			// Already logged by the pass above.
-			if (!SegmentIsLoaded(readwrite)) {
+			if (type == R_MIPS_NONE || !SegmentIsLoaded(readwrite)) {
 				continue;
 			}
 
@@ -682,7 +689,7 @@ int ElfReader::LoadInto(u32 loadAddress, bool fromTop) {
 
 	// If a load address is specified that's in regular RAM, override kernel module status
 	bool inUser = totalStart >= PSP_GetUserMemoryBase();
-	BlockAllocator &memblock = (kernelModule && !inUser) ? kernelMemory : userMemory;
+	BlockAllocator &memblock = g_elfAllocatorOverride ? *g_elfAllocatorOverride : ((kernelModule && !inUser) ? kernelMemory : userMemory);
 
 	if (!bRelocate)
 	{

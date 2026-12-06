@@ -175,6 +175,7 @@ bool UmdReplace(const Path &filepath, FileLoader **fileLoader, std::string &erro
 bool UmdMount(const Path &filepath, FileLoader **fileLoader, std::string &error);
 
 class IFileSystem;
+class BlockDevice;
 // What a disc holds, as PSP_UMD_TYPE_* bits (game, video, audio), or 0 if it's none of those.
 // root is prepended to the disc's paths, so "disc0:" reads the mounted disc through pspFileSystem.
 u32 DetectUmdDiscType(IFileSystem *fs, std::string_view root);
@@ -197,6 +198,8 @@ class ZArchive;
 struct ZArchiveContents;
 // The disc IDs of an archive's discs, from their PARAM.SFO, in disc order. Empty where unreadable.
 std::vector<std::string> GetZArchiveDiscIDs(const std::shared_ptr<ZArchive> &archive, const ZArchiveContents &contents);
+// The same for an image that's already open.
+bool UmdHasBootableGame(std::shared_ptr<BlockDevice> bd);
 
 enum class ArchiveType {
 	ZIP,

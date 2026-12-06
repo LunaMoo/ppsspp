@@ -146,9 +146,11 @@ static int Replace_memcpy(MIPSState *mips) {
 			// Already logged.
 		} else if (std::min(destPtr, srcPtr) + bytes > std::max(destPtr, srcPtr)) {
 			// Overlap.  Star Ocean breaks if it's not handled in 16 bytes blocks.
+			// Each block is loaded whole before it's stored, which memmove does on every host (memcpy of
+			// a block that overlaps itself depends on the C library).
 			const u32 blocks = bytes & ~0x0f;
 			for (u32 offset = 0; offset < blocks; offset += 0x10) {
-				memcpy(dst + offset, src + offset, 0x10);
+				memmove(dst + offset, src + offset, 0x10);
 			}
 			for (u32 offset = blocks; offset < bytes; ++offset) {
 				dst[offset] = src[offset];
@@ -1064,6 +1066,23 @@ static int Hook_kankabanchoutbr_download_frame(MIPSState *mips) {
 	return 0;
 }
 
+// The bloom's bright pass runs on the CPU: it thresholds the 128x128 565 buffer the game renders the
+// scene into, 0x8000 bytes past its output (0417c000 -> 04174000), and the output is drawn over the scene.
+// Without a readback here it thresholds whatever frame was last downloaded, which sticks on screen.
+// The function starts 8 bytes in, after a `b self` stub the analyzer counts as part of it.
+static int Hook_kankabanchoutbr_bloom_threshold(MIPSState *mips) {
+	const u32 obj = mips->r[MIPS_REG_A0];
+	if (!Memory::IsValid4AlignedAddress(obj + 0x10)) {
+		return 0;
+	}
+	const u32 src = Memory::ReadUnchecked_U32(obj + 0x10) + 0x8000;
+	if (Memory::IsVRAMAddress(src)) {
+		gpu->PerformReadbackToMemory(src, 0x8000);
+		NotifyMemInfo(MemBlockFlags::WRITE, src, 0x8000, "kankabanchoutbr_bloom_threshold");
+	}
+	return 0;
+}
+
 static int Hook_orenoimouto_download_frame_2(MIPSState *mips) {
 	const u32 fb_address = mips->r[MIPS_REG_A4];
 	if (Memory::IsVRAMAddress(fb_address)) {
@@ -1591,6 +1610,49 @@ static int Hook_medievil_projectile_update(MIPSState *mips) {
 	return 0;
 }
 
+// Lumines' VS lobby. The console that accepts a challenge looks for the matching ESTABLISHED event
+// once, in its next logic update, and goes back to the opponent list if it isn't there. A PSP delivers
+// it 4-7 ms after SelectTarget (pspautotests net/adhoc/pair/matchingaccept), in time for that update,
+// but here the update comes 1.3 ms of emulated time later, so the match usually never started. Hooked
+// in the check for a request of our own still being answered, which keeps the lobby waiting: count a
+// peer we've accepted and aren't established with yet as one too, for up to 100 ms.
+static int Hook_lumines_vs_accept_wait(MIPSState *mips) {
+	static u64 waitingSince = 0;
+	static u64 lastCall = 0;
+	const u64 now = CoreTiming::GetGlobalTimeUs();
+	if (now - lastCall > 50000) {
+		// Not the accept we timed last.
+		waitingSince = 0;
+	}
+	lastCall = now;
+
+	// Ten 0x80-byte peers: flags (bit 0 is ESTABLISHED), then the game's state (3 is accepted).
+	const u32 peers = mips->r[MIPS_REG_S1] + 0x46B0;
+	const u32 result = mips->r[MIPS_REG_SP];
+	if (!Memory::IsValid4AlignedRange(peers, 10 * 0x80) || !Memory::IsValidRange(result, 1)) {
+		return 0;
+	}
+	bool accepted = false;
+	for (int i = 0; i < 10; i++) {
+		const u32 peer = peers + i * 0x80;
+		if ((Memory::ReadUnchecked_U32(peer) & 1) == 0 && Memory::ReadUnchecked_U32(peer + 4) == 3) {
+			accepted = true;
+		}
+	}
+	if (!accepted) {
+		waitingSince = 0;
+		return 0;
+	}
+	if (waitingSince == 0) {
+		waitingSince = now;
+	}
+	if (now - waitingSince < 100000) {
+		// 0 is "still waiting".
+		Memory::WriteUnchecked_U8(0, result);
+	}
+	return 0;
+}
+
 // Syphon Filter: Dark Mirror's actor steering (#22669). When a scripted move reaches its target, the
 // actor stops, the AI notices on the next update and only issues the next command (usually "face
 // this way") on the one after, so the actor coasts on for two updates before it turns. The turn
@@ -1677,6 +1739,55 @@ static int Hook_syphonfilterls_fade_hold(MIPSState *mips) {
 	const s16 left = (s16)std::max<s64>(1, hold.frames - (s64)((now - hold.startUs) / 50000));
 	Memory::WriteUnchecked_U16((u16)left, addr);
 	hold.expected = left - 1;
+	return 0;
+}
+
+// Syphon Filter: Logan's Shadow, sliding down a ladder at 60fps (#22837). When a body collides, the
+// game pushes it out and moves its previous position by the same push, keeping its velocity. Gabe
+// lands from the slide with a falling speed that the floor's push only removes over several
+// updates, so at 60fps he sinks into the floor and his legs fold, and walking back keeps him stuck
+// there. At 30fps he bounces and stands up. Leave the vertical push out of the previous position, so
+// it stops the fall. Hooked after the push (s2) is added to the previous position (s0).
+static int Hook_syphonfilterls_collide_push(MIPSState *mips) {
+	const u32 prev = mips->r[MIPS_REG_S0];
+	const u32 push = mips->r[MIPS_REG_S2];
+	if (!Memory::IsValid4AlignedAddress(prev + 8) || !Memory::IsValid4AlignedAddress(push + 8)) {
+		return 0;
+	}
+	Memory::WriteUnchecked_Float(Memory::ReadUnchecked_Float(prev + 8) - Memory::ReadUnchecked_Float(push + 8), prev + 8);
+	return 0;
+}
+
+// Syphon Filter: Dark Mirror, Episode 2 Part 2 (#22669, location 2). At the end of an actor's
+// update, its collision body is moved to the new position, but the body's previous position stays,
+// so a jump becomes velocity on the next update. When a cutscene shot snaps Gabe (about 1 unit) on
+// the catwalk, the body is flung on through the fence, and at 60fps it ends up behind it, misses
+// the floor and falls. Treat a jump of a cutscene actor as a teleport and drop the velocity.
+static int Hook_syphonfilter_body_snap(MIPSState *mips) {
+	// Hooked at the call that sets the body (a0) to the new position (v0), the actor is s5.
+	const u32 actor = mips->r[MIPS_REG_S5];
+	const u32 body = mips->r[MIPS_REG_A0];
+	const u32 pos = mips->r[MIPS_REG_V0];
+	if (!Memory::IsValid4AlignedAddress(actor) || !Memory::IsValid4AlignedRange(body + 0x20, 0x2C) || !Memory::IsValid4AlignedRange(pos, 12)) {
+		return 0;
+	}
+	// 2: driven by a cutscene.
+	if (Memory::ReadUnchecked_U32(actor) != 2) {
+		return 0;
+	}
+	float dist2 = 0.0f;
+	for (int i = 0; i < 3; i++) {
+		const float d = Memory::ReadUnchecked_Float(pos + i * 4) - Memory::ReadUnchecked_Float(body + 0x20 + i * 4);
+		dist2 += d * d;
+	}
+	// Normal movement is well under 0.1 per update, even at 30fps.
+	if (dist2 <= 0.5f * 0.5f) {
+		return 0;
+	}
+	for (int i = 0; i < 3; i++) {
+		Memory::WriteUnchecked_U32(Memory::ReadUnchecked_U32(pos + i * 4), body + 0x30 + i * 4);
+		Memory::WriteUnchecked_Float(0.0f, body + 0x40 + i * 4);
+	}
 	return 0;
 }
 
@@ -2251,12 +2362,16 @@ static const ReplacementTableEntry entries[] = {
 	{ "syphonfilterls_draw_trail", &Hook_syphonfilterls_draw_trail, 0, REPFLAG_HOOK, 0x198 },
 	{ "zuma_pad_analog", &Hook_zuma_pad_analog, 0, REPFLAG_HOOK, 0x234 },
 	{ "zuma_aim_cursor", &Hook_zuma_aim_cursor, 0, REPFLAG_HOOK, 0x210 },
+	{ "lumines_vs_accept_wait", &Hook_lumines_vs_accept_wait, 0, REPFLAG_HOOK, 0x7C },
 	{ "syphonfilter_steer", &Hook_syphonfilter_steer_arrived, 0, REPFLAG_HOOK, 0x13E8 },
 	{ "syphonfilter_steer", &Hook_syphonfilter_steer_turn_rate, 0, REPFLAG_HOOK, 0x1610 },
 	{ "syphonfilterls_fade", &Hook_syphonfilterls_fade_hold, 0, REPFLAG_HOOK, 0x78 },
 	{ "syphonfilterls_fade", &Hook_syphonfilterls_fade_hold, 0, REPFLAG_HOOK, 0x18C },
+	{ "syphonfilterls_collide", &Hook_syphonfilterls_collide_push, 0, REPFLAG_HOOK, 0x1850 },
+	{ "syphonfilter_update_actor", &Hook_syphonfilter_body_snap, 0, REPFLAG_HOOK, 0x309C },
 	{ "socomftb3_read_luminance", &Hook_socomftb3_read_luminance, 0, REPFLAG_HOOK, 0x4C },
 	{ "splitsecond_sun_visibility", &Hook_splitsecond_sun_visibility, 0, REPFLAG_HOOK, 0x744 },
+	{ "kankabanchoutbr_bloom_threshold", &Hook_kankabanchoutbr_bloom_threshold, 0, REPFLAG_HOOK, 0x8 },
 	{}
 };
 

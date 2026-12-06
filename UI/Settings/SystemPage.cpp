@@ -230,18 +230,23 @@ static void BuildPSPSettingsPage(SettingsPage *page) {
 	// How much of PPSSPP looks like the PSP's own system software. The firmware styles take the art
 	// from an installed firmware dump, so they're greyed out without one. (The UI sound theme is on
 	// the audio page.)
-	page->Setting(&g_Config.iHomeScreenStyle).EnabledFunc([] {
-		return ImposeHomeScreen::FirmwareArtAvailable();
+	// Checked here and not in EnabledFunc, which runs every frame: these look for files, which is slow
+	// on Android when the memstick is a content URI.
+	const bool firmwareArtAvailable = ImposeHomeScreen::FirmwareArtAvailable();
+	const bool gameBootAvailable = GameBootAnimation::Available();
+	page->Setting(&g_Config.iHomeScreenStyle).EnabledFunc([firmwareArtAvailable] {
+		return firmwareArtAvailable;
 	});
-	page->Setting(&g_Config.iMsgDialogStyle).EnabledFunc([] {
-		return FirmwareDialogStyleAvailable();
+	const bool dialogStyleAvailable = FirmwareDialogStyleAvailable();
+	page->Setting(&g_Config.iMsgDialogStyle).EnabledFunc([dialogStyleAvailable] {
+		return dialogStyleAvailable;
 	});
-	page->Setting(&g_Config.iSaveDialogStyle).EnabledFunc([] {
-		return FirmwareDialogStyleAvailable();
+	page->Setting(&g_Config.iSaveDialogStyle).EnabledFunc([dialogStyleAvailable] {
+		return dialogStyleAvailable;
 	}).Hint({ I18NCat::SYSTEM, "DialogStyleHint", "The system dialogs games open, drawn with the PSP firmware's fonts and messages. Needs an installed firmware." });
 	page->Setting(&g_Config.iVolumeBarStyle);
-	page->Setting(&g_Config.bGameBootAnimation).EnabledFunc([] {
-		return GameBootAnimation::Available();
+	page->Setting(&g_Config.bGameBootAnimation).EnabledFunc([gameBootAvailable] {
+		return gameBootAvailable;
 	});
 }
 

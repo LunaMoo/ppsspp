@@ -51,8 +51,8 @@ using KeyMap::MultiInputMapping;
 
 class SingleControlMapper : public UI::LinearLayout {
 public:
-	SingleControlMapper(int pspKey, std::string_view keyName, bool portrait, ScreenManager *scrm, UI::LinearLayoutParams *layoutParams = nullptr)
-		: UI::LinearLayout(ORIENT_VERTICAL, layoutParams), pspKey_(pspKey), keyName_(keyName), scrm_(scrm), portrait_(portrait) {
+	SingleControlMapper(int pspKey, std::string_view keyName, ScreenManager *scrm, UI::LinearLayoutParams *layoutParams = nullptr)
+		: UI::LinearLayout(ORIENT_VERTICAL, layoutParams), pspKey_(pspKey), keyName_(keyName), scrm_(scrm) {
 		Refresh();
 	}
 	~SingleControlMapper() {
@@ -76,7 +76,6 @@ private:
 	std::vector<UI::View *> rows_;
 	std::string keyName_;
 	ScreenManager *scrm_;
-	bool portrait_;
 };
 
 void SingleControlMapper::Refresh() {
@@ -249,11 +248,15 @@ void ControlMappingScreen::CreateSettingsViews(UI::ViewGroup *parent, bool inPop
 	}
 
 	ChoiceGroup *resetChoices = groups->Add(new ChoiceGroup());
-	resetChoices->Add(new Choice(km->T("Clear All")))->OnClick.Add([](UI::EventParams &) {
-		KeyMap::ClearAllMappings();
+	resetChoices->Add(new Choice(km->T("Clear All")))->OnClick.Add([this, km](UI::EventParams &) {
+		ConfirmAction(screenManager(), km->T("Clear All"), [] {
+			KeyMap::ClearAllMappings();
+		});
 	});
-	resetChoices->Add(new Choice(km->T("Default All")))->OnClick.Add([](UI::EventParams &) {
-		KeyMap::RestoreDefault();
+	resetChoices->Add(new Choice(km->T("Default All")))->OnClick.Add([this, km](UI::EventParams &) {
+		ConfirmAction(screenManager(), km->T("Default All"), [] {
+			KeyMap::RestoreDefault();
+		});
 	});
 
 	ChoiceGroup *moreChoices = groups->Add(new ChoiceGroup());
@@ -287,8 +290,6 @@ void ControlMappingScreen::CreateContentViews(UI::ViewGroup *parent) {
 
 	auto km = GetI18NCategory(I18NCat::KEYMAPPING);
 
-	bool portrait = GetDeviceOrientation() == DeviceOrientation::Portrait;
-
 	int curCat = -1;
 	CollapsibleSection *curSection = nullptr;
 	for (size_t i = 0; i < numMappableKeys; i++) {
@@ -301,7 +302,7 @@ void ControlMappingScreen::CreateContentViews(UI::ViewGroup *parent) {
 			curSection->SetSpacing(6.0f);
 		}
 		SingleControlMapper *mapper = curSection->Add(
-			new SingleControlMapper(mappableKeys[i].key, mappableKeys[i].name, portrait, screenManager()));
+			new SingleControlMapper(mappableKeys[i].key, mappableKeys[i].name, screenManager()));
 		mapper->SetTag(StringFromFormat("KeyMap%s", mappableKeys[i].name));
 		mappers_.push_back(mapper);
 	}
@@ -612,13 +613,16 @@ void AnalogCalibrationScreen::CreateContentViews(UI::ViewGroup *parent) {
 }
 
 void AnalogCalibrationScreen::OnResetToDefaults(UI::EventParams &e) {
-	g_Config.fAnalogDeadzone = 0.15f;
-	g_Config.fAnalogInverseDeadzone = 0.0f;
-	g_Config.fAnalogSensitivity = 1.1f;
-	g_Config.bAnalogIsCircular = false;
-	g_Config.fAnalogAutoRotSpeed = 8.0f;
-	// Advanced settings
-	g_Config.iAnalogDeadzoneShape = 1;  // Square (matches legacy default)
-	g_Config.fAnalogAxialDeadzone = 0.0f;
-	g_Config.iAnalogResponseCurve = 0;
+	auto co = GetI18NCategory(I18NCat::CONTROLS);
+	UI::ConfirmAction(screenManager(), co->T("Reset to defaults"), [] {
+		g_Config.fAnalogDeadzone = 0.15f;
+		g_Config.fAnalogInverseDeadzone = 0.0f;
+		g_Config.fAnalogSensitivity = 1.1f;
+		g_Config.bAnalogIsCircular = false;
+		g_Config.fAnalogAutoRotSpeed = 8.0f;
+		// Advanced settings
+		g_Config.iAnalogDeadzoneShape = 1;  // Square (matches legacy default)
+		g_Config.fAnalogAxialDeadzone = 0.0f;
+		g_Config.iAnalogResponseCurve = 0;
+	});
 }

@@ -194,6 +194,10 @@ public:
 
 	// Use dev-store.ppsspp.org for the Homebrew Store (--dev-store). Not saved.
 	bool bDevStore = false;
+	// Shown on the main and About screens instead of PPSSPP_GIT_VERSION (--version-override). Not saved.
+	std::string sVersionOverride;
+	// No Exit button on the main screen, like the iOS App Store build (--no-exit-button). Not saved.
+	bool bHideExitButton = false;
 
 	// Debugger
 	bool bAutoRun;  // start immediately
@@ -293,6 +297,7 @@ public:
 	int iAskForExitConfirmationAfterSeconds;
 	int iUIScaleFactor;  // In 8ths of powers of two.
 	int iDisableHLE;
+	bool bLLEUtilityDialogs;  // Experimental: run the firmware's utility.prx for MsgDialog and OSK.
 	int iForceEnableHLE;  // The opposite of DisableHLE: puts the HLE back for a module that has graduated to always running for real. Saved as ForceEnableHLEFlags, and the way out if one of those turns out to break a game.
 
 	int iScreenRotation;  // Screen rotation lock. Only supported on Android and possibly other mobile platforms.

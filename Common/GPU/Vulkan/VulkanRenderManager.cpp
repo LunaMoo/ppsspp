@@ -100,7 +100,7 @@ bool VKRGraphicsPipeline::Create(VulkanContext *vulkan, VkRenderPass compatibleR
 
 	VkPipelineMultisampleStateCreateInfo ms{ VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
 	ms.rasterizationSamples = multisample ? sampleCount : VK_SAMPLE_COUNT_1_BIT;
-	if (multisample && (flags_ & PipelineFlags::USES_DISCARD)) {
+	if (multisample && (flags_ & PipelineFlags::WANTS_SAMPLE_SHADING)) {
 		// Extreme quality
 		ms.sampleShadingEnable = true;
 		ms.minSampleShading = 1.0f;
@@ -323,14 +323,15 @@ VulkanRenderManager::VulkanRenderManager(VulkanContext *vulkan, bool useThread, 
 	useRenderThread_(useThread),
 	frameTimeHistory_(frameTimeHistory)
 {
-	inflightFramesAtStart_ = vulkan_->GetInflightFrames();
-
 	// For present timing experiments. Disabled for now.
 	measurePresentTime_ = false;
 
 	frameDataShared_.Init(vulkan, useThread, measurePresentTime_);
 
-	for (int i = 0; i < inflightFramesAtStart_; i++) {
+	// All of them, not just the current inflight frame count: that can go up later (on the next
+	// CreateBackbuffers after SetInflightFrames), and the VulkanContext keeps its count across render
+	// managers.
+	for (int i = 0; i < VulkanContext::MAX_INFLIGHT_FRAMES; i++) {
 		frameData_[i].Init(vulkan, i);
 	}
 
@@ -793,7 +794,7 @@ VulkanRenderManager::~VulkanRenderManager() {
 
 	VkDevice device = vulkan_->GetDevice();
 	frameDataShared_.Destroy(vulkan_);
-	for (int i = 0; i < inflightFramesAtStart_; i++) {
+	for (int i = 0; i < VulkanContext::MAX_INFLIGHT_FRAMES; i++) {
 		frameData_[i].Destroy(vulkan_);
 	}
 	queueRunner_.DestroyDeviceObjects();
@@ -1144,6 +1145,10 @@ VKRGraphicsPipeline *VulkanRenderManager::CreateGraphicsPipeline(VKRGraphicsPipe
 		return nullptr;
 	}
 
+	if (sampleShadingBroken_) {
+		pipelineFlags &= ~PipelineFlags::WANTS_SAMPLE_SHADING;
+	}
+
 	VKRGraphicsPipeline *pipeline = new VKRGraphicsPipeline(pipelineFlags, tag);
 	pipeline->desc = desc;
 	pipeline->desc->AddRef();
@@ -1294,11 +1299,9 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 		}
 		if (depthLoad == VKRRenderPassLoadAction::CLEAR) {
 			clearMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
-			curPipelineFlags_ |= PipelineFlags::USES_DEPTH_STENCIL;
 		}
 		if (stencilLoad == VKRRenderPassLoadAction::CLEAR) {
 			clearMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-			curPipelineFlags_ |= PipelineFlags::USES_DEPTH_STENCIL;
 		}
 
 		// If we need a clear and the previous step has commands already, it's best to just add a clear and keep going.
@@ -1317,7 +1320,10 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 					curStepHasScissor_ = true;
 				}
 			}
-			if (clearMask != 0) {
+			if (clearMask != 0 && !MergeDepthStencilClear(clearMask, clearDepth, clearStencil)) {
+				if (depthLoad == VKRRenderPassLoadAction::CLEAR || stencilLoad == VKRRenderPassLoadAction::CLEAR) {
+					curPipelineFlags_ |= PipelineFlags::USES_DEPTH_STENCIL;
+				}
 				VkRenderData data{ VKRRenderCommand::CLEAR };
 				data.clear.clearColor = clearColor;
 				data.clear.clearZ = clearDepth;
@@ -1364,10 +1370,13 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 		} else if (depthLoad == VKRRenderPassLoadAction::DONT_CARE) {
 			depthLoad = stencilLoad;
 		} else if (stencilLoad == VKRRenderPassLoadAction::CLEAR) {
-			depthLoad = stencilLoad;
+			// Depth is KEEP: keep both, and clear the stencil in the pass. Clearing both wiped the depth that the
+			// stencil upload (StencilFromAlpha) keeps, and Silent Hill: Shattered Memories' flashlight, an EQUAL
+			// redraw over it, then failed everywhere on Mali.
+			stencilLoad = depthLoad;
 			lateClearMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
 		} else if (depthLoad == VKRRenderPassLoadAction::CLEAR) {
-			stencilLoad = depthLoad;
+			depthLoad = stencilLoad;
 			lateClearMask |= VK_IMAGE_ASPECT_DEPTH_BIT;
 		}
 	}
@@ -1431,7 +1440,7 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 		}
 	}
 
-	if (colorLoad == VKRRenderPassLoadAction::CLEAR || depthLoad == VKRRenderPassLoadAction::CLEAR || stencilLoad == VKRRenderPassLoadAction::CLEAR) {
+	if (colorLoad == VKRRenderPassLoadAction::CLEAR || depthLoad == VKRRenderPassLoadAction::CLEAR || stencilLoad == VKRRenderPassLoadAction::CLEAR || lateClearMask != 0) {
 		curRenderArea_.SetRect(0, 0, curWidth_, curHeight_);
 	}
 
@@ -1630,7 +1639,12 @@ void VulkanRenderManager::Clear(uint32_t clearColor, float clearZ, int clearSten
 		// In case there were commands already.
 		curRenderStep_->render.numDraws = 0;
 		RemoveDrawCommands(&curRenderStep_->commands);
+	} else if (MergeDepthStencilClear(clearMask, clearZ, clearStencil)) {
+		// Done.
 	} else {
+		if ((clearMask & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) && curRenderStep_->render.framebuffer && curRenderStep_->render.framebuffer->HasDepth()) {
+			curPipelineFlags_ |= PipelineFlags::USES_DEPTH_STENCIL;
+		}
 		VkRenderData data{ VKRRenderCommand::CLEAR };
 		data.clear.clearColor = clearColor;
 		data.clear.clearZ = clearZ;
@@ -1640,6 +1654,36 @@ void VulkanRenderManager::Clear(uint32_t clearColor, float clearZ, int clearSten
 	}
 
 	curRenderArea_.SetRect(0, 0, curWidth_, curHeight_);
+}
+
+// A depth/stencil clear in the middle of a pass where nothing has touched depth or stencil yet can still go in the
+// load op. Besides being faster than vkCmdClearAttachments, this avoids a GPU fault on the Adreno 506 (driver 1.0.20),
+// which drops the rest of the submission after a draw followed by a stencil-only vkCmdClearAttachments. Ridge Racer 2
+// does that when setting up a framebuffer it later reads a CLUT from.
+bool VulkanRenderManager::MergeDepthStencilClear(int clearMask, float clearZ, int clearStencil) {
+	if (!curRenderStep_ || (clearMask & VK_IMAGE_ASPECT_COLOR_BIT) || (curPipelineFlags_ & PipelineFlags::USES_DEPTH_STENCIL)) {
+		return false;
+	}
+	if (!curRenderStep_->render.framebuffer || !curRenderStep_->render.framebuffer->HasDepth()) {
+		return false;
+	}
+	VKRRenderPassLoadAction depthLoad = (clearMask & VK_IMAGE_ASPECT_DEPTH_BIT) ? VKRRenderPassLoadAction::CLEAR : curRenderStep_->render.depthLoad;
+	VKRRenderPassLoadAction stencilLoad = (clearMask & VK_IMAGE_ASPECT_STENCIL_BIT) ? VKRRenderPassLoadAction::CLEAR : curRenderStep_->render.stencilLoad;
+	if (depthLoad != stencilLoad) {
+		// ARM wants these to match, see BindFramebufferAsRenderTarget. Not worth splitting hairs over.
+		return false;
+	}
+	if (clearMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+		curRenderStep_->render.clearDepth = clearZ;
+	}
+	if (clearMask & VK_IMAGE_ASPECT_STENCIL_BIT) {
+		curRenderStep_->render.clearStencil = clearStencil;
+	}
+	curRenderStep_->render.depthLoad = depthLoad;
+	curRenderStep_->render.stencilLoad = stencilLoad;
+	curPipelineFlags_ |= PipelineFlags::USES_DEPTH_STENCIL;
+	curRenderArea_.SetRect(0, 0, curWidth_, curHeight_);
+	return true;
 }
 
 void VulkanRenderManager::CopyFramebuffer(VKRFramebuffer *src, VkRect2D srcRect, VKRFramebuffer *dst, VkOffset2D dstPos, VkImageAspectFlags aspectMask, const char *tag) {

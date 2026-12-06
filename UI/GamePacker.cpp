@@ -494,18 +494,20 @@ void GamePackPopupScreen::CreatePopupContents(UI::ViewGroup *parent) {
 	auto ga = GetI18NCategory(I18NCat::GAME);
 
 	choices_.clear();
+	// The options scroll when the window is too short. The checkbox and buttons below stay put.
 	ScrollView *scroll = parent->Add(new ScrollView(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, FillVertical() ? 0.0f : WRAP_CONTENT, 1.0f)));
-	LinearLayout *list = scroll->Add(new LinearLayout(ORIENT_VERTICAL, new LayoutParams(FILL_PARENT, WRAP_CONTENT)));
-	list->SetSpacing(0.0f);
+	PopupChoiceGroupList *list = scroll->Add(new PopupChoiceGroupList());
+
+	ChoiceGroup *choices = list->Add(new ChoiceGroup());
 	for (size_t i = 0; i < options_.size(); i++) {
-		PackOptionView *view = list->Add(new PackOptionView(options_[i].title, options_[i].description));
+		PackOptionView *view = choices->Add(new PackOptionView(options_[i].title, options_[i].description));
 		view->OnClick.Add([this, i](UI::EventParams &) {
 			Select((int)i);
 		});
 		choices_.push_back(view);
 	}
 
-	keepCheckBox_ = parent->Add(new CheckBox(&keepOriginal_, ga->T("Keep the original file")));
+	keepCheckBox_ = parent->Add(new ChoiceGroup())->Add(new CheckBox(&keepOriginal_, ga->T("Keep the original file")));
 	keepCheckBox_->OnClick.Add([this](UI::EventParams &) {
 		keepWanted_ = keepOriginal_;
 	});
