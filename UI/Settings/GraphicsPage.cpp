@@ -355,8 +355,6 @@ void BuildGraphicsSettings(SettingsPage *page) {
 	page->Setting(&g_Config.bRound16BitColorExact).Visible(!draw->GetDeviceCaps().framebufferFetchSupported).EnabledFunc([] {
 		return !g_Config.bSoftwareRendering && g_Config.iRound16BitColor != 0;
 	}).Hint({I18NCat::GRAPHICS, "Round16BitColorExactHint", "Rounds translucent things like smoke exactly too. Slow at high resolutions on GPUs that can't read the screen while drawing, which is most on PC."});
-	page->Setting(&g_Config.iSmoothBloom).Disabled(&g_Config.bSoftwareRendering)
-		.Hint({ I18NCat::GRAPHICS, "Smooth bloom Tip", "Blurs glow effects drawn from a small buffer (see the setting above), so they look soft instead of blocky. Higher is softer." });
 
 	page->Header("Latency");
 

@@ -295,10 +295,6 @@ bool FramebufferManagerCommon::DrawsEffectOverScene(const VirtualFramebuffer *sr
 	if (!SmoothsEffects() || (g_Config.iEffectsOpacity <= 0 && !EffectDrawScalesScene())) {
 		return false;
 	}
-	return IsEffectOverScene(src);
-}
-
-bool FramebufferManagerCommon::IsEffectOverScene(const VirtualFramebuffer *src) const {
 	// DrawCelOutline fades its own outline, and SoftFeedback the previous frame. A glow added from a copy in RAM
 	// (IsRamGlowSource) isn't an effect buffer, but drawn the same way.
 	if (!currentRenderVfb_ || src == currentRenderVfb_) {

@@ -130,18 +130,6 @@ bool FramebufferManagerCommon::IsEffectFramebuffer(const VirtualFramebuffer *vfb
 	return IsEffectSizedFramebuffer(vfb->bufferWidth, vfb->bufferHeight, bloomHack_ != 0 ? bloomHack_ : 2);
 }
 
-// What Smooth bloom blurs. The Auto levels also know when an effect buffer is drawn over the scene, so a bloom's
-// own passes between its buffers stay sharp. The size rule can't tell those apart.
-bool FramebufferManagerCommon::IsBloomSource(const VirtualFramebuffer *vfb) const {
-	if (!vfb || (vfb->usageFlags & FB_USAGE_COLOR_MIXED_DEPTH)) {
-		return false;
-	}
-	if (TracksEffectBuffers()) {
-		return IsEffectOverScene(vfb);
-	}
-	return IsEffectFramebuffer(vfb);
-}
-
 // Returns true if we need to stop the render thread
 bool FramebufferManagerCommon::UpdateRenderSize(int msaaLevel) {
 	const bool newRender = renderWidth_ != (float)PSP_CoreParameter().renderWidth || renderHeight_ != (float)PSP_CoreParameter().renderHeight || msaaLevel_ != msaaLevel;

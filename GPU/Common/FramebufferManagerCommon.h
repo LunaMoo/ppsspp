@@ -558,10 +558,6 @@ public:
 	// it runs (TracksEffectBuffers), otherwise the size rule of the "Lower resolution for effects" level, or
 	// balanced when that's off.
 	bool IsEffectFramebuffer(const VirtualFramebuffer *vfb) const;
-	// Whether the current draw puts this framebuffer over the scene as an effect, for Smooth bloom.
-	bool IsBloomSource(const VirtualFramebuffer *vfb) const;
-	// An effect buffer, or a RAM copy used as a glow, drawn onto the scene (not into another effect buffer).
-	bool IsEffectOverScene(const VirtualFramebuffer *src) const;
 
 	bool UseBufferedRendering() const {
 		return useBufferedRendering_;

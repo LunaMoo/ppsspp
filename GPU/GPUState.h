@@ -488,8 +488,7 @@ enum : u32 {
 	GPU_USE_SAMPLER_LOD_CONTROL = FLAG_BIT(15),
 	GPU_USE_DEPTH_TEXTURE = FLAG_BIT(16),
 	GPU_USE_TEX_SAMPLING_BOUNDS = FLAG_BIT(17),  // Texture sampling stays inside each through-mode triangle's texture bounds (v_texbounds).
-	GPU_USE_BLOOM_BLUR = FLAG_BIT(18),  // Bloom composites (effect buffers drawn additively) get a wide blur (TextureSamplingMode).
-	// Free bits: none
+	// Free bit: 18
 	GPU_USE_FRAMEBUFFER_ARRAYS = FLAG_BIT(19),
 	GPU_USE_FRAMEBUFFER_FETCH = FLAG_BIT(20),
 	GPU_USE_FULL_PRECISION_IN_FRAGMENT = FLAG_BIT(21),  // Required for the min-max/depthclamp in fragment shader stuff
@@ -587,12 +586,9 @@ struct GPUStateCache {
 			Dirty(DIRTY_FRAGMENTSHADER_STATE | (is3D ? DIRTY_MIPBIAS : 0));
 		}
 	}
-	// texelScale: the bound texture's texels per PSP pixel, for the bloom blur radius.
-	void SetTextureEffectBuffer(bool effect, bool overScene, float texelScale) {
-		if (effect != textureEffectBuffer || overScene != textureEffectOverScene || texelScale != textureEffectScale) {
+	void SetTextureEffectBuffer(bool effect) {
+		if (effect != textureEffectBuffer) {
 			textureEffectBuffer = effect;
-			textureEffectOverScene = overScene;
-			textureEffectScale = texelScale;
 			Dirty(DIRTY_TEX_ALPHA_MUL);  // Carries u_texNoSampling (TextureSamplingMode).
 		}
 	}
@@ -677,11 +673,8 @@ public:
 	// The bound texture comes from a replacement pack, so texture sampling leaves it alone.
 	bool textureReplaced;
 	// The bound texture is a framebuffer "Lower resolution for effects" calls an effect buffer (see
-	// FramebufferManagerCommon::IsEffectFramebuffer), and whether this draw puts it over the scene, which is what
-	// Smooth bloom blurs (IsBloomSource). With the bound texture's texels per PSP pixel.
+	// FramebufferManagerCommon::IsEffectFramebuffer), which "Keep effects soft" leaves alone.
 	bool textureEffectBuffer;
-	bool textureEffectOverScene;
-	float textureEffectScale;
 
 	// Cached 4x4 products of the matrices.
 	// Useful for culling and extracing the final Z from vertices (so we can check if clipping is needed).
