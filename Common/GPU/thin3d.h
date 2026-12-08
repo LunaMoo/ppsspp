@@ -466,6 +466,11 @@ public:
 	virtual void UpdateTag(const char *tag) {}
 	virtual const char *Tag() const { return "(no name)"; }
 	virtual bool IsSwapchain() const { return false; }
+	// Multisampled, whether the samples have what was drawn (Vulkan can draw on without them, see
+	// VKRFramebuffer::singleSampleTail).
+	virtual bool SamplesUpToDate() const { return true; }
+	// After they've been drawn over with what it has, so it's drawn multisampled again.
+	virtual void MarkSamplesUpToDate() {}
 
 protected:
 	int width_ = -1, height_ = -1, layers_ = 1, multiSampleLevel_ = 0;

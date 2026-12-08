@@ -40,6 +40,7 @@ enum class VKRRenderCommand : uint8_t {
 	DRAW_INDEXED,
 	PUSH_CONSTANTS,
 	DEBUG_ANNOTATION,
+	FRAMEBUFFER_READ_BARRIER,  // Makes what was drawn visible to the next draw's input attachment reads.
 	NUM_RENDER_COMMANDS,
 };
 
@@ -47,7 +48,7 @@ enum class PipelineFlags : u8 {
 	NONE = 0,
 	USES_BLEND_CONSTANT = (1 << 1),
 	USES_DEPTH_STENCIL = (1 << 2),  // Reads or writes the depth or stencil buffers.
-	// Note: (1 << 3) is free, it used to be USES_GEOMETRY_SHADER.
+	USES_INPUT_ATTACHMENT = (1 << 3),  // Reads the color attachment (RenderPassType::FEEDBACK).
 	USES_MULTIVIEW = (1 << 4),  // Inherited from the render pass it was created with.
 	WANTS_SAMPLE_SHADING = (1 << 5),  // Shade per sample with MSAA. Set for draws that can discard.
 	USES_FLAT_SHADING = (1 << 6),
@@ -174,6 +175,8 @@ struct VKRStep {
 			VkImageLayout finalDepthStencilLayout;
 			PipelineFlags pipelineFlags;  // contains the self dependency flag, in the form of USES_INPUT_ATTACHMENT
 			VkRect2D renderArea;
+			// A multisampled framebuffer drawn single-sampled (VKRFramebuffer::singleSampleTail).
+			bool singleSample;
 			// Render pass type. Deduced after finishing recording the pass, from the used pipelines.
 			// NOTE: Storing the render pass here doesn't do much good, we change the compatible parameters (load/store ops) during step optimization.
 			RenderPassType renderPassType;
@@ -184,6 +187,7 @@ struct VKRStep {
 			VkRect2D srcRect;
 			VkOffset2D dstPos;
 			VkImageAspectFlags aspectMask;
+			bool singleSample;  // Without the samples (VKRFramebuffer::singleSampleTail).
 		} copy;
 		struct {
 			VKRFramebuffer *src;

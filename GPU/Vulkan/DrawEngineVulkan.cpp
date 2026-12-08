@@ -65,6 +65,7 @@ void DrawEngineVulkan::InitDeviceObjects() {
 		BindingType::COMBINED_IMAGE_SAMPLER,  // palette
 		BindingType::UNIFORM_BUFFER_DYNAMIC_ALL,  // uniforms
 		BindingType::UNIFORM_BUFFER_DYNAMIC_VERTEX,  // lights
+		BindingType::INPUT_ATTACHMENT,  // framebuffer-read without a copy (UsesFramebufferFeedback())
 	};
 
 	VulkanContext *vulkan = (VulkanContext *)draw_->GetNativeObject(Draw::NativeObject::CONTEXT);
@@ -161,6 +162,7 @@ void DrawEngineVulkan::DeviceLost() {
 	lastPipeline_ = nullptr;
 	boundDepal_ = VK_NULL_HANDLE;
 	boundSecondary_ = VK_NULL_HANDLE;
+	boundFramebufferInput_ = VK_NULL_HANDLE;
 	draw_ = nullptr;
 }
 
@@ -181,6 +183,7 @@ void DrawEngineVulkan::BeginFrame() {
 	// These will be re-bound if needed, let's not let old bindings linger around too long.
 	boundDepal_ = VK_NULL_HANDLE;
 	boundSecondary_ = VK_NULL_HANDLE;
+	boundFramebufferInput_ = VK_NULL_HANDLE;
 
 	// pushUBO is the thin3d push pool, don't need to BeginFrame again.
 	pushVertex_->BeginFrame();
@@ -222,6 +225,60 @@ void DrawEngineVulkan::Invalidate(InvalidationCallbackFlags flags) {
 		// Dirty everything that has dynamic state that will need re-recording.
 		gstate_c.Dirty(DIRTY_VIEWPORTSCISSOR_STATE | DIRTY_DEPTHSTENCIL_STATE | DIRTY_BLEND_STATE | DIRTY_TEXTURE_IMAGE | DIRTY_TEXTURE_PARAMS);
 		lastPipeline_ = nullptr;
+	}
+}
+
+// With MSAA, "Exact 16-bit blending" leaves the multisampled scene alone (SetEffect16Bit()): reading it for each
+// translucent draw is what costs, and smoke gains nothing from the samples. With the render target read in the pass
+// (GPU_USE_FRAMEBUFFER_FEEDBACK), what's drawn over the scene instead (smoke, fire, glows: blended without writing
+// depth, once something that did was drawn, so not a sky before it) goes into a single-sampled pass run after the
+// scene's (VulkanRenderManager::BeginDeferredSingleSample()): exact, over all of the scene, which keeps its samples
+// for the geometry drawn around the smoke too. Draws writing depth go back to the scene's pass. Whether the current
+// pass has the samples is checked at every flush, since a clear can bring them back.
+void DrawEngineVulkan::UpdateSampleMode(VulkanRenderManager *renderManager) {
+	const bool writesDepth = gstate.isModeClear() ? gstate.isClearModeDepthMask() : gstate.isDepthWriteEnabled();
+	// Deferring changes the order against the geometry drawn later, which only the depth test makes up for: a draw
+	// without it (Syphon Filter's clouds) is kept in order, after what was deferred, and isn't deferred itself.
+	const bool depthTested = !gstate.isModeClear() && gstate.isDepthTestEnabled() && gstate.getDepthTestFunction() != GE_COMP_ALWAYS;
+	if (renderManager->HasDeferredSingleSample() && !gstate.isModeClear() && !depthTested) {
+		renderManager->FinishDeferredSingleSample();
+	} else if (renderManager->InDeferredSingleSample() && (gstate.isModeClear() || writesDepth)) {
+		renderManager->EndDeferredSingleSample();
+	}
+	// Geometry again after the deferred pass was added (its samples didn't get it), when not cleared: they get what
+	// the framebuffer has, so this is multisampled. Whatever the settings are now, since they can change while a
+	// framebuffer that's never cleared entirely is left without its samples.
+	if (renderManager->CurrentStepSamplesBehind() && (gstate.isModeClear() || writesDepth)) {
+		framebufferManager_->RestoreSamples(framebufferManager_->GetCurrentRenderVFB());
+	}
+	bool multisampled = renderManager->CurrentStepMultisampled();
+	VirtualFramebuffer *vfb = framebufferManager_->GetCurrentRenderVFB();
+	if (multisampled && vfb) {
+		if (gstate.isModeClear()) {
+			if (writesDepth) {
+				vfb->depthDrawnSinceClear = false;
+			}
+		} else if (writesDepth) {
+			vfb->depthDrawnSinceClear = true;
+		}
+	}
+	if (multisampled && vfb && vfb->depthDrawnSinceClear && gstate_c.Use(GPU_USE_FRAMEBUFFER_FEEDBACK) && g_Config.iRound16BitColorExact != 0 &&
+		gstate_c.round16Bit != EFFECT_16BIT_OFF && framebufferManager_->UseBufferedRendering() && !gstate.isModeClear() && !writesDepth &&
+		!BlendReplacesDst()) {
+		if (depthTested) {
+			renderManager->BeginDeferredSingleSample();
+		} else {
+			// In order, so on from here without the samples (like a full-screen overlay at the end, cheap), until
+			// geometry brings them back.
+			renderManager->RenderSingleSampleUntilCleared();
+			Invalidate(InvalidationCallbackFlags::RENDER_PASS_STATE);
+		}
+		multisampled = renderManager->CurrentStepMultisampled();
+	}
+	if (multisampled != gstate_c.curRTMultisampled) {
+		gstate_c.curRTMultisampled = multisampled;
+		gstate_c.round16BitExact = g_Config.iRound16BitColorExact != 0 && !multisampled;
+		gstate_c.Dirty(DIRTY_FRAGMENTSHADER_STATE | DIRTY_BLEND_STATE);
 	}
 }
 
@@ -347,6 +404,7 @@ void DrawEngineVulkan::Flush() {
 			gstate_c.Dirty(DIRTY_TEXTURE_IMAGE);
 		}
 
+		UpdateSampleMode(renderManager);
 		if (!lastPipeline_ || gstate_c.IsDirty(DIRTY_BLEND_STATE | DIRTY_VIEWPORTSCISSOR_STATE | DIRTY_RASTER_STATE | DIRTY_DEPTHSTENCIL_STATE | DIRTY_VERTEXSHADER_STATE | DIRTY_FRAGMENTSHADER_STATE) || prim != lastPrim_) {
 			if (prim != lastPrim_ || gstate_c.IsDirty(DIRTY_BLEND_STATE | DIRTY_VIEWPORTSCISSOR_STATE | DIRTY_RASTER_STATE | DIRTY_DEPTHSTENCIL_STATE)) {
 				ConvertStateToVulkanKey(*framebufferManager_, shaderManager_, prim, pipelineKey_, dynState_);
@@ -386,7 +444,7 @@ void DrawEngineVulkan::Flush() {
 		dirtyUniforms_ |= shaderManager_->UpdateUniforms(framebufferManager_->UseBufferedRendering(), false);
 		UpdateUBOs();
 
-		int descCount = 5;
+		int descCount = 6;
 		int descSetIndex;
 		PackedDescriptor *descriptors = renderManager->PushDescriptorSet(descCount, &descSetIndex);
 		descriptors[0].image.view = imageView;
@@ -405,6 +463,9 @@ void DrawEngineVulkan::Flush() {
 		descriptors[4].buffer.buffer = lightBuf;
 		descriptors[4].buffer.range = sizeof(UB_VS_Lights);
 		descriptors[4].buffer.offset = 0;
+
+		descriptors[5].image.view = boundFramebufferInput_;
+		descriptors[5].image.sampler = VK_NULL_HANDLE;
 
 		// TODO: Can we avoid binding all three when not needed? Same below for hardware transform.
 		// Think this will require different descriptor set layouts.
@@ -506,6 +567,7 @@ void DrawEngineVulkan::Flush() {
 					gstate_c.Dirty(DIRTY_BLEND_STATE);
 				}
 			}
+			UpdateSampleMode(renderManager);
 			if (!lastPipeline_ || gstate_c.IsDirty(DIRTY_BLEND_STATE | DIRTY_VIEWPORTSCISSOR_STATE | DIRTY_RASTER_STATE | DIRTY_DEPTHSTENCIL_STATE | DIRTY_VERTEXSHADER_STATE | DIRTY_FRAGMENTSHADER_STATE) || prim != lastPrim_) {
 				if (prim != lastPrim_ || gstate_c.IsDirty(DIRTY_BLEND_STATE | DIRTY_VIEWPORTSCISSOR_STATE | DIRTY_RASTER_STATE | DIRTY_DEPTHSTENCIL_STATE)) {
 					ConvertStateToVulkanKey(*framebufferManager_, shaderManager_, prim, pipelineKey_, dynState_);
@@ -548,7 +610,7 @@ void DrawEngineVulkan::Flush() {
 			// Even if the first draw is through-mode, make sure we at least have one copy of these uniforms buffered
 			UpdateUBOs();
 
-			int descCount = 5;
+			int descCount = 6;
 			int descSetIndex;
 			PackedDescriptor *descriptors = renderManager->PushDescriptorSet(descCount, &descSetIndex);
 			descriptors[0].image.view = imageView;
@@ -563,6 +625,8 @@ void DrawEngineVulkan::Flush() {
 			descriptors[4].buffer.buffer = lightBuf;
 			descriptors[4].buffer.range = sizeof(UB_VS_Lights);
 			descriptors[4].buffer.offset = 0;
+			descriptors[5].image.view = boundFramebufferInput_;
+			descriptors[5].image.sampler = VK_NULL_HANDLE;
 
 			const uint32_t dynamicUBOOffsets[2] = {
 				baseUBOOffset, lightUBOOffset,

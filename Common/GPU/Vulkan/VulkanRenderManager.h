@@ -202,7 +202,8 @@ struct VKRPipelineLayout {
 	VKRPipelineLayout &operator=(const VKRPipelineLayout &) = delete;
 	~VKRPipelineLayout();
 
-	// thin3d needs 1 UBO + Draw::MAX_TEXTURE_SLOTS (20) combined image samplers.
+	// thin3d needs 1 UBO + Draw::MAX_TEXTURE_SLOTS (20) combined image samplers. The game's layout takes up to 6,
+	// with the input attachment for framebuffer feedback.
 	enum { MAX_DESC_SET_BINDINGS = 24 };
 	BindingType bindingTypes[MAX_DESC_SET_BINDINGS];
 
@@ -507,6 +508,55 @@ public:
 
 	// These can be useful both when inspecting in RenderDoc, and when manually inspecting recorded commands
 	// in the debugger.
+	// Between draws in the same pass: the next one can read what the ones before drew, through its input attachment.
+	// The pass becomes RenderPassType::FEEDBACK if a pipeline with PipelineFlags::USES_INPUT_ATTACHMENT is used in it.
+	// The rest of what's drawn into the current multisampled framebuffer goes into its resolved images, single-sampled,
+	// until all of it is cleared: Exact 16-bit blending reads them for each translucent draw, where the samples cost the
+	// most. Starts a new render pass.
+	void RenderSingleSampleUntilCleared();
+
+	// Deferred single-sampled drawing, for Exact 16-bit blending with MSAA. What's recorded between these goes into a
+	// render pass of its own on the current multisampled framebuffer, run after the one recording was in: the scene
+	// keeps its samples while its smoke, interleaved with it, is drawn single-sampled into the resolved images over all
+	// of it. Recording carries on in the multisampled pass after End, and Begin goes back to the deferred one. It's
+	// added to the frame when anything else happens to the framebuffer or another is bound (FlushDeferredSingleSample()),
+	// which leaves it without its samples until cleared (VKRFramebuffer::singleSampleTail).
+	void BeginDeferredSingleSample();
+	void EndDeferredSingleSample();
+	// Adds what was deferred to the frame now and carries on in a pass after it, for a draw that has to come after it
+	// in order (one that doesn't test depth would otherwise end up over geometry drawn later).
+	void FinishDeferredSingleSample();
+	// For the framebuffer being drawn to: one deferred for another can stay while this is drawn.
+	bool HasDeferredSingleSample() const {
+		return deferredParked_.step && curRenderStep_ && deferredParked_.step->render.framebuffer == curRenderStep_->render.framebuffer;
+	}
+	bool InDeferredSingleSample() const {
+		return deferredActive_;
+	}
+	// The color attachment of the current pass, for reading as an input attachment (RenderPassType::FEEDBACK).
+	VkImageView CurrentStepColorView() const {
+		if (!curRenderStep_ || !curRenderStep_->render.framebuffer) {
+			return VK_NULL_HANDLE;
+		}
+		VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+		return CurrentStepMultisampled() ? fb->msaaColor.rtView : fb->color.rtView;
+	}
+	// Drawn single-sampled because its samples are behind (VKRFramebuffer::singleSampleTail), not deferred.
+	bool CurrentStepSamplesBehind() const {
+		return curRenderStep_ && !deferredActive_ && curRenderStep_->render.framebuffer &&
+			curRenderStep_->render.framebuffer->sampleCount != VK_SAMPLE_COUNT_1_BIT && curRenderStep_->render.singleSample;
+	}
+	bool CurrentStepMultisampled() const {
+		return curRenderStep_ && curRenderStep_->render.framebuffer && curRenderStep_->render.framebuffer->sampleCount != VK_SAMPLE_COUNT_1_BIT &&
+			!curRenderStep_->render.singleSample;
+	}
+
+	void FramebufferReadBarrier() {
+		_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == VKRStepType::RENDER);
+		VkRenderData &data = curRenderStep_->commands.push_uninitialized();
+		data.cmd = VKRRenderCommand::FRAMEBUFFER_READ_BARRIER;
+	}
+
 	void DebugAnnotate(const char *annotation) {
 		_dbg_assert_(curRenderStep_);
 		VkRenderData &data = curRenderStep_->commands.push_uninitialized();
@@ -625,6 +675,21 @@ private:
 	bool curStepHasScissor_ = false;
 	PipelineFlags curPipelineFlags_{};
 	BoundingRect curRenderArea_;
+
+	// The recording state of a render step not being recorded (BeginDeferredSingleSample()).
+	struct ParkedStep {
+		VKRStep *step = nullptr;
+		bool hasViewport = false;
+		bool hasScissor = false;
+		PipelineFlags pipelineFlags{};
+		BoundingRect renderArea;
+		std::vector<VKRGraphicsPipeline *> pipelinesToCheck;
+	};
+	void SwapParkedStep(ParkedStep *parked);
+	void FlushDeferredSingleSample();
+	// The deferred single-sampled step while the multisampled one records, or the other way around.
+	ParkedStep deferredParked_;
+	bool deferredActive_ = false;
 
 	std::vector<VKRStep *> steps_;
 	std::vector<VKRSwapchain *> extraSwapchains_;

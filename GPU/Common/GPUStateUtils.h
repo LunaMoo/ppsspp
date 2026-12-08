@@ -49,6 +49,9 @@ enum SimulateLogicOpType {
 	LOGICOPTYPE_NORMAL,
 	LOGICOPTYPE_ONE,
 	LOGICOPTYPE_INVERT,
+	// Not a logic op: Exact 16-bit blending's shared copy (ColorRoundingShareDraws()). The shader outputs what the
+	// rounded blend changes from the copy, and the hardware blend (ONE, SRC1_COLOR) applies it to what's there.
+	LOGICOPTYPE_ROUND_DELTA,
 };
 
 bool IsAlphaTestTriviallyTrue();
@@ -74,6 +77,13 @@ int GetTextureFilteringSetting();
 // fragment shader clamps to it. Inside that, filtering is as before. In the vertices rather than a uniform, so
 // sprites with different ranges still draw together.
 bool UseVertexTexClamp();
+
+// A draw whose shader reads the framebuffer, drawn a primitive at a time (rectangle lists in layers of rectangles that
+// don't overlap), each reading what the ones before drew: a logic op in the shader (SeparateLogicOpDraws), or a
+// blend for "Exact 16-bit blending" (ColorRoundingDrawsAlone()).
+bool ReadsFramebufferPerDraw();
+// Such a draw reads the render target itself, as an input attachment after a barrier, instead of a copy of it.
+bool UsesFramebufferFeedback();
 
 StencilValueType ReplaceAlphaWithStencilType();
 int ClearModeChannelMask();

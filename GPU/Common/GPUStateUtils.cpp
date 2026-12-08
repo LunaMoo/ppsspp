@@ -140,6 +140,16 @@ bool UseVertexTexClamp() {
 		g_Config.iInternalResolution != 1 && GetTextureFilteringSetting() != TEX_FILTER_FORCE_NEAREST;
 }
 
+bool ReadsFramebufferPerDraw() {
+	return (PSP_CoreParameter().compat.flags().SeparateLogicOpDraws && gstate.isLogicOpEnabled() && gstate.getLogicOp() != GE_LOGIC_COPY &&
+		!gstate_c.Use(GPU_USE_LOGIC_OP) && !gstate_c.Use(GPU_USE_FRAMEBUFFER_FETCH)) || ColorRoundingDrawsAlone();
+}
+
+bool UsesFramebufferFeedback() {
+	// Not a multisampled target: its render passes can't read it (RenderPassType::FEEDBACK).
+	return gstate_c.Use(GPU_USE_FRAMEBUFFER_FEEDBACK) && !gstate_c.curRTMultisampled && ReadsFramebufferPerDraw();
+}
+
 int GetTextureFilteringSetting() {
 	// A game that compares filtered colors exactly gets the filtering it asks for. Forced filtering or anisotropy changes
 	// the values, even on a texture it samples nearest.
@@ -854,6 +864,10 @@ void ApplyStencilReplaceAndLogicOpIgnoreBlend(ReplaceAlphaType replaceAlphaWithS
 	BlendFactor srcBlend = BlendFactor::ONE;
 	BlendFactor dstBlend = BlendFactor::ZERO;
 	BlendEq blendEq = BlendEq::ADD;
+	if (blendState.simulateLogicOpType == LOGICOPTYPE_ROUND_DELTA) {
+		// The shader's change from the shared copy: what it adds, and what it scales the framebuffer by.
+		dstBlend = BlendFactor::SRC1_COLOR;
+	}
 
 	// We're not blending, but we may still want to "blend" for stencil.
 	// This is only useful for INCR/DECR/INVERT.  Others can write directly.
@@ -1051,6 +1065,13 @@ static void ConvertBlendState(GenericBlendState &blendState, FBReadSetting useFB
 		blendState.blendEnabled = true;
 		blendState.applyFramebufferRead = true;
 		blendState.simulateLogicOpType = LOGICOPTYPE_NORMAL;
+		// Experimental: Exact 16-bit blending with a copy shared by several draws, where the read is only for the
+		// rounding (ColorRoundingUsesSharedCopy()). With one layer, draws sharing it don't overlap, so they blend
+		// as usual.
+		// The stencil's dual source output isn't used when the shader blends (the stencil goes out as alpha).
+		if (ColorRoundingUsesSharedCopy() && ColorRoundingShareDraws() > 1) {
+			blendState.simulateLogicOpType = LOGICOPTYPE_ROUND_DELTA;
+		}
 		break;
 
 	case REPLACE_BLEND_PRE_SRC:

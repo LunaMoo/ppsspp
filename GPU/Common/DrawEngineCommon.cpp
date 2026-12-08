@@ -31,6 +31,7 @@
 #include "Core/Config.h"
 #include "GPU/GPUCommon.h"
 #include "GPU/Common/DrawEngineCommon.h"
+#include "GPU/Common/EffectBlendState.h"
 #include "GPU/Common/FramebufferManagerCommon.h"
 #include "GPU/GPUStateSIMDUtil.h"
 #include "GPU/Common/SplineCommon.h"
@@ -960,7 +961,7 @@ bool DrawEngineCommon::EstimateThroughPrimSafeSize(const void *verts, const void
 }
 
 void DrawEngineCommon::ApplyFramebufferRead(FBOTexState *fboTexState) {
-	if (gstate_c.Use(GPU_USE_FRAMEBUFFER_FETCH)) {
+	if (gstate_c.Use(GPU_USE_FRAMEBUFFER_FETCH) || UsesFramebufferFeedback()) {
 		*fboTexState = FBO_TEX_READ_FRAMEBUFFER;
 	} else {
 		gpuStats.perFrame.numCopiesForShaderBlend++;
@@ -970,6 +971,14 @@ void DrawEngineCommon::ApplyFramebufferRead(FBOTexState *fboTexState) {
 }
 
 int DrawEngineCommon::ShaderReadBindFlags() const {
+	if (pipelineState_.blendState.simulateLogicOpType == LOGICOPTYPE_ROUND_DELTA) {
+		return BINDFBCOLOR_MAY_COPY | BINDFBCOLOR_ROUND_SHARE;
+	}
+	if (pipelineState_.blendState.applyFramebufferRead && pipelineState_.blendState.simulateLogicOpType == LOGICOPTYPE_NORMAL &&
+		ColorRoundingShareDraws() == 1 && ColorRoundingUsesSharedCopy()) {
+		// One layer: the draws sharing the copy don't overlap.
+		return BINDFBCOLOR_MAY_COPY | BINDFBCOLOR_ROUND_SHARE;
+	}
 	// The mask forces blending and the logic op into the shader too, so check what the GE asks for.
 	const bool maskOnly = pipelineState_.maskState.applyFramebufferRead && !gstate.isAlphaBlendEnabled() &&
 		!(gstate.isLogicOpEnabled() && gstate.getLogicOp() != GE_LOGIC_COPY);

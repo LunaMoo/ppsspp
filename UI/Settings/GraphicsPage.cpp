@@ -352,9 +352,18 @@ void BuildGraphicsSettings(SettingsPage *page) {
 	});
 	page->Setting(&g_Config.iRound16BitColor).Disabled(&g_Config.bSoftwareRendering).Hint({I18NCat::GRAPHICS, "Round16BitColorHint", "Games drawing in 16-bit color look less washed out. Accurate rounds colors like the PSP, dithered where the game dithers. Smooth comes close without any banding."});
 	// With framebuffer fetch, translucent draws always blend exactly, so the option does nothing.
-	page->Setting(&g_Config.bRound16BitColorExact).Visible(!draw->GetDeviceCaps().framebufferFetchSupported).EnabledFunc([] {
+	// With framebuffer fetch, translucent draws always blend exactly, so the option does nothing. Reading the screen
+	// without copies is Vulkan only (GPU_USE_FRAMEBUFFER_FEEDBACK).
+	SettingItem &exact = page->Setting(&g_Config.iRound16BitColorExact).Visible(!draw->GetDeviceCaps().framebufferFetchSupported).EnabledFunc([] {
 		return !g_Config.bSoftwareRendering && g_Config.iRound16BitColor != 0;
-	}).Hint({I18NCat::GRAPHICS, "Round16BitColorExactHint", "Rounds translucent things like smoke exactly too. Slow at high resolutions on GPUs that can't read the screen while drawing, which is most on PC."});
+	}).Hint({I18NCat::GRAPHICS, "Round16BitColorExactHint", "Rounds translucent things like smoke exactly too. On copies the screen for them, which is slow at high resolutions. Read without copies is much faster, and with MSAA draws them in a pass of their own after the scene."});
+	if (GetGPUBackend() != GPUBackend::VULKAN) {
+		exact.numChoices = 2;
+	}
+	// Only Accurate dithers with the game's pattern.
+	page->Setting(&g_Config.bRound16BitColorPSPDither).EnabledFunc([] {
+		return !g_Config.bSoftwareRendering && g_Config.iRound16BitColor == 1;
+	}).Hint({I18NCat::GRAPHICS, "Round16BitColorPSPDitherHint", "Dithers in blocks the size of the PSP's pixels, so the pattern shows like on the PSP's screen at higher resolutions too."});
 
 	page->Header("Latency");
 

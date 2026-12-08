@@ -23,6 +23,7 @@
 
 #include <algorithm>
 
+#include "Core/Config.h"
 #include "GPU/GPUState.h"
 
 enum Effect16BitMode : u8 {
@@ -64,6 +65,15 @@ inline bool BlendReplacesDst() {
 
 // The dither matrix for the 16-bit color rounding, 4 bits a value, rows 0-1 in lo and 2-3 in hi. All zero while
 // dithering is off. Smooth (GPU_USE_SMOOTH_16BIT_COLOR) only needs its average: lo is the sum of its 16 values.
+// How many rendered pixels one of the dither matrix's cells covers across: 1, or with "Dither at PSP resolution" the
+// render target's scale, so the pattern is laid over the PSP's pixels as on its screen.
+inline float GetDitherScale() {
+	if (!g_Config.bRound16BitColorPSPDither || gstate_c.curRTWidth == 0) {
+		return 1.0f;
+	}
+	return std::max(1.0f, (float)gstate_c.curRTRenderWidth / (float)gstate_c.curRTWidth);
+}
+
 inline void GetDitherUniform(u32 *lo, u32 *hi) {
 	if (!gstate.isDitherEnabled()) {
 		*lo = 0;
@@ -99,7 +109,31 @@ inline bool RoundsAfterBlend() {
 // rounding" a draw that may blend in the shader is drawn a primitive at a time (rectangle lists a rectangle at a
 // time), each with its own copy. Whether it does also depends on the alpha, which isn't known yet here, so this
 // leaves that out: draws that turn out to have full alpha just aren't merged with others.
+// For Exact 16-bit blending without framebuffer fetch: translucent draws share one copy of the screen, as long as no
+// more than this many of them stack on the same pixels (0: off), up to 64 draws. Each draw's shader blends and rounds against the copy and outputs the change, which the
+// hardware blend applies to the framebuffer as it is: exact where nothing was drawn since the copy, and close where
+// draws sharing it overlap (the change is the one from what the copy has). Needs dual source blending. With one
+// layer the draws sharing it don't overlap: exact, they just blend against it. That's what's used: more layers were
+// faster but visibly off.
+inline int ColorRoundingShareDraws() {
+	if (gstate_c.round16Bit == EFFECT_16BIT_OFF || !gstate_c.round16BitExact || gstate_c.Use(GPU_USE_FRAMEBUFFER_FETCH) ||
+		gstate_c.Use(GPU_USE_FRAMEBUFFER_FEEDBACK)) {
+		return 0;
+	}
+	return 1;
+}
+
+// Whether a draw that reads the framebuffer for the rounding goes through the shared copy: not one for an effect,
+// a logic op or a write mask, which read it for more than that.
+inline bool ColorRoundingUsesSharedCopy() {
+	return ColorRoundingShareDraws() > 0 && gstate_c.effect16Bit == EFFECT_16BIT_OFF && gstate_c.effect16BitComposite == EFFECT_16BIT_OFF &&
+		(gstate.getColorMask() & 0xFFFFFF) == 0 && !(gstate.isLogicOpEnabled() && gstate.getLogicOp() != GE_LOGIC_COPY);
+}
+
 inline bool ColorRoundingDrawsAlone() {
+	// With a shared copy too: each primitive's change is its rounded blend's from the copy, so primitives stacking on
+	// one copy add up their rounding (a heavy haze of particles in one draw came out in colored noise). Alone, at
+	// most the draws sharing a copy stack that way.
 	if (gstate_c.round16Bit == EFFECT_16BIT_OFF || gstate_c.Use(GPU_USE_FRAMEBUFFER_FETCH) || !gstate_c.round16BitExact || !gstate.isAlphaBlendEnabled() || gstate.isModeClear()) {
 		return false;
 	}

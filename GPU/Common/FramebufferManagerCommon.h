@@ -83,6 +83,10 @@ struct VirtualFramebuffer {
 	// NOTE: CANNOT be changed after creation anymore!
 	GEBufferFormat fb_format;
 
+	// Since its depth was last cleared, something was drawn writing depth: the scene, not just a sky (Vulkan MSAA with
+	// Exact 16-bit blending, DrawEngineVulkan::UpdateSampleMode()).
+	bool depthDrawnSinceClear = false;
+
 	Draw::Framebuffer *fbo;
 
 	// width/height: The detected size of the current framebuffer, in original PSP pixels.
@@ -232,6 +236,8 @@ enum BindFramebufferColorFlags {
 	BINDFBCOLOR_MASK_READ = 32,
 	// A plain color read, which may be smoothed when it draws an effect buffer over the scene (SmoothEffectComposite).
 	BINDFBCOLOR_EFFECT_SOURCE = 64,
+	// Exact 16-bit blending's copy shared by several draws (see ColorRoundingShareDraws()).
+	BINDFBCOLOR_ROUND_SHARE = 128,
 };
 
 enum DrawTextureFlags {
@@ -275,6 +281,8 @@ enum class TempFBO {
 	DEPTH_SHIFT,
 	// The first samples of a multisampled framebuffer.
 	SAMPLE0,
+	// A multisampled framebuffer's color, to draw back into its samples (see RestoreSamples).
+	MSAA_RESTORE,
 	// A copy for draws that read only the bits outside their write mask.
 	MASK_COPY,
 	// The depth that draws with gstate_c.shaderDepthEqual test against.
@@ -305,6 +313,8 @@ enum class TempFBO {
 	EFFECT_SPREAD_CLOSE,
 	EFFECT_SPREAD_CLOSE_2,
 	EFFECT_SPREAD_RESULT,
+	// Exact 16-bit blending's copy shared by several draws (see ColorRoundingShareDraws()).
+	ROUND_SHARE,
 };
 
 inline Draw::DataFormat GEFormatToThin3D(GEBufferFormat geFormat) {
@@ -632,6 +642,9 @@ public:
 	// A single-sampled copy of the first sample of each pixel of a multisampled framebuffer, or null if it isn't
 	// multisampled or the backend can't. For reading colors as values, which averaging the samples would corrupt.
 	Draw::Framebuffer *CopyColorSample0(VirtualFramebuffer *vfb);
+	// A multisampled framebuffer drawn on without its samples (Draw::Framebuffer::SamplesUpToDate()) has them
+	// drawn over with what it has, so the rest is multisampled again. Rebinds it.
+	bool RestoreSamples(VirtualFramebuffer *vfb);
 
 	// Debug features
 	virtual bool GetFramebuffer(u32 fb_address, int fb_stride, GEBufferFormat format, GPUDebugBuffer &buffer, int maxRes);
@@ -678,6 +691,53 @@ public:
 		currentFramebufferCopy_ = nullptr;
 		maskCopy_ = nullptr;
 		depthCopy_ = nullptr;
+		roundShareCopy_ = nullptr;
+		roundShareDrawCount_ = 0;
+	}
+	// Exact 16-bit blending's shared copy (ColorRoundingShareDraws()). Draws that don't go through it write over
+	// what it has: a draw sharing it there needs a new one.
+	bool HasRoundShareCopy() const {
+		return roundShareCopy_ != nullptr;
+	}
+	void NoteRoundShareOverwrite(const DrawnBounds &bounds) {
+		roundShareOverwritten_.Add(bounds);
+	}
+	bool RoundShareOverwritten(const DrawnBounds &bounds) const {
+		return bounds.Intersects(roundShareOverwritten_);
+	}
+	// How many draws sharing the copy already cover some of bounds (each change was worked out from the copy, not
+	// from the ones under it), then counts this one. Bounds past the list's room count as covering everything.
+	int NoteRoundShareDraw(const DrawnBounds &bounds) {
+		int under = roundShareDrawCount_ > MAX_ROUND_SHARE_DRAWS ? roundShareDrawCount_ - MAX_ROUND_SHARE_DRAWS : 0;
+		const int listed = std::min(roundShareDrawCount_, MAX_ROUND_SHARE_DRAWS);
+		for (int i = 0; i < listed; i++) {
+			if (bounds.Intersects(roundShareDraws_[i])) {
+				under++;
+			}
+		}
+		if (roundShareDrawCount_ < MAX_ROUND_SHARE_DRAWS) {
+			roundShareDraws_[roundShareDrawCount_] = bounds;
+		}
+		roundShareDrawCount_++;
+		return under;
+	}
+	// Where the draw being flushed can read the framebuffer from its shader (only at its own pixels), so a copy
+	// for it needs only that. Empty when not known: then the copy is of all of it.
+	void SetShaderReadBounds(const DrawnBounds &bounds) {
+		shaderReadBounds_ = bounds;
+	}
+	void ClearShaderReadBounds() {
+		shaderReadBounds_.Clear();
+	}
+	// Whether a draw went through the shared copy since the last call.
+	bool TakeRoundShareUsed() {
+		const bool used = roundShareUsed_;
+		roundShareUsed_ = false;
+		return used;
+	}
+	void DiscardRoundShareCopy() {
+		roundShareCopy_ = nullptr;
+		roundShareDrawCount_ = 0;
 	}
 	// Binds a copy of the current render target's depth, for gstate_c.shaderDepthEqual. The copy is kept until
 	// DiscardDepthCopy(), which the caller does when a draw may have changed the depth.
@@ -829,6 +889,14 @@ protected:
 	VirtualFramebuffer *currentRenderVfb_ = nullptr;
 
 	Draw::Framebuffer *currentFramebufferCopy_ = nullptr;
+	Draw::Framebuffer *roundShareCopy_ = nullptr;
+	const VirtualFramebuffer *roundShareVfb_ = nullptr;
+	bool roundShareUsed_ = false;
+	DrawnBounds roundShareOverwritten_{};
+	static constexpr int MAX_ROUND_SHARE_DRAWS = 64;
+	DrawnBounds roundShareDraws_[MAX_ROUND_SHARE_DRAWS]{};
+	int roundShareDrawCount_ = 0;
+	DrawnBounds shaderReadBounds_{};
 	// A copy of only the part a draw read is kept when the texture fits in the PSP's texture cache (see
 	// BindFramebufferAsColorTexture), for draws of the same texture that read inside that part.
 	bool currentFramebufferCopyPartial_ = false;

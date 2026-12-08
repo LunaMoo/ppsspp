@@ -489,6 +489,7 @@ void VulkanRenderManager::StartThreads() {
 void VulkanRenderManager::StopThreads() {
 	INFO_LOG(Log::G3D, "VulkanRenderManager::StopThreads");
 	// Make sure we don't have an open non-backbuffer render pass
+	FlushDeferredSingleSample();
 	if (curRenderStep_ && curRenderStep_->render.framebuffer != nullptr) {
 		EndCurRenderStep();
 	}
@@ -1184,6 +1185,13 @@ VKRGraphicsPipeline *VulkanRenderManager::CreateGraphicsPipeline(VKRGraphicsPipe
 				WARN_LOG(Log::G3D, "Not compiling single sample pipeline for a multisampled render pass type");
 				continue;
 			}
+			// No such passes (see RenderPassType::FEEDBACK), and an input attachment needs one.
+			if (RenderPassTypeHasFeedback(rpType) && (rpType & (RenderPassType::MULTIVIEW | RenderPassType::MULTISAMPLE | RenderPassType::BACKBUFFER))) {
+				continue;
+			}
+			if ((pipelineFlags & PipelineFlags::USES_INPUT_ATTACHMENT) && !RenderPassTypeHasFeedback(rpType)) {
+				continue;
+			}
 
 			if (rpType == RenderPassType::BACKBUFFER) {
 				sampleCount = VK_SAMPLE_COUNT_1_BIT;
@@ -1233,8 +1241,12 @@ void VulkanRenderManager::EndCurRenderStep() {
 			rpType = (RenderPassType)(rpType | RenderPassType::MULTIVIEW);
 		}
 
-		if (curRenderStep_->render.framebuffer->sampleCount != VK_SAMPLE_COUNT_1_BIT) {
+		if (curRenderStep_->render.framebuffer->sampleCount != VK_SAMPLE_COUNT_1_BIT && !curRenderStep_->render.singleSample) {
 			rpType = (RenderPassType)(rpType | RenderPassType::MULTISAMPLE);
+		}
+
+		if ((curPipelineFlags_ & PipelineFlags::USES_INPUT_ATTACHMENT) && !(rpType & (RenderPassType::MULTIVIEW | RenderPassType::MULTISAMPLE))) {
+			rpType = (RenderPassType)(rpType | RenderPassType::FEEDBACK);
 		}
 	}
 
@@ -1284,6 +1296,18 @@ void VulkanRenderManager::EndCurRenderStep() {
 void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRRenderPassLoadAction colorLoad, VKRRenderPassLoadAction depthLoad, VKRRenderPassLoadAction stencilLoad, uint32_t clearColor, float clearDepth, uint8_t clearStencil, const char *tag, VKRSwapchain *swapchain) {
 	_dbg_assert_(insideFrame_);
 
+	// The deferred pass waits while other framebuffers are drawn (reading its own adds it first, see
+	// BindFramebufferAsTexture()), and while its own is rebound as it is. Cleared, its own gets it added first.
+	if (deferredParked_.step) {
+		const bool keeps = colorLoad == VKRRenderPassLoadAction::KEEP && depthLoad == VKRRenderPassLoadAction::KEEP && stencilLoad == VKRRenderPassLoadAction::KEEP;
+		// It runs later, so a framebuffer it textures from isn't drawn to before it either.
+		if ((fb == deferredParked_.step->render.framebuffer && !keeps) || (fb && (deferredActive_ ? curRenderStep_ : deferredParked_.step)->dependencies.contains(fb))) {
+			FlushDeferredSingleSample();
+		} else if (deferredActive_) {
+			EndDeferredSingleSample();
+		}
+	}
+
 	if (!fb) {
 		// Backbuffer render passes have some requirements.
 		_dbg_assert_(colorLoad != VKRRenderPassLoadAction::KEEP);
@@ -1291,8 +1315,15 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 		_dbg_assert_(stencilLoad != VKRRenderPassLoadAction::KEEP);
 	}
 
+	// Cleared entirely, a multisampled framebuffer has its samples again.
+	if (fb && colorLoad == VKRRenderPassLoadAction::CLEAR && depthLoad == VKRRenderPassLoadAction::CLEAR && stencilLoad == VKRRenderPassLoadAction::CLEAR) {
+		fb->singleSampleTail = false;
+	}
+	const bool singleSample = fb && fb->sampleCount != VK_SAMPLE_COUNT_1_BIT && fb->singleSampleTail;
+
 	// Eliminate dupes (bind of the framebuffer we already are rendering to), instantly convert to a clear if possible.
-	if (!steps_.empty() && steps_.back()->stepType == VKRStepType::RENDER && steps_.back()->render.framebuffer == fb && steps_.back()->render.swapchain == swapchain) {
+	if (!steps_.empty() && steps_.back()->stepType == VKRStepType::RENDER && steps_.back()->render.framebuffer == fb && steps_.back()->render.swapchain == swapchain &&
+		steps_.back()->render.singleSample == singleSample) {
 		u32 clearMask = 0;
 		if (colorLoad == VKRRenderPassLoadAction::CLEAR) {
 			clearMask |= VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1401,6 +1432,7 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 	step->render.clearStencil = clearStencil;
 	step->render.numDraws = 0;
 	step->render.numReads = 0;
+	step->render.singleSample = singleSample;
 	step->render.finalColorLayout = !fb ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 	step->render.finalDepthStencilLayout = !fb ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 	// pipelineFlags, renderArea and renderPassType get filled in when we finalize the step. Do not read from them before that.
@@ -1461,6 +1493,7 @@ void VulkanRenderManager::BindFramebufferAsRenderTarget(VKRFramebuffer *fb, VKRR
 
 bool VulkanRenderManager::CopyFramebufferToMemory(VKRFramebuffer *src, VkImageAspectFlags aspectBits, int x, int y, int w, int h, Draw::DataFormat destFormat, uint8_t *pixels, int pixelStride, Draw::ReadbackMode mode, const char *tag) {
 	_dbg_assert_(insideFrame_);
+	FlushDeferredSingleSample();
 
 	if (!src && mode == Draw::ReadbackMode::OLD_DATA_OK) {
 		// The backbuffer is a different image every frame, so there's no earlier copy of it to hand back.
@@ -1535,6 +1568,7 @@ bool VulkanRenderManager::CopyFramebufferToMemory(VKRFramebuffer *src, VkImageAs
 void VulkanRenderManager::CopyImageToMemorySync(VkImage image, int mipLevel, int x, int y, int w, int h, Draw::DataFormat destFormat, uint8_t *pixels, int pixelStride, const char *tag) {
 	_dbg_assert_(insideFrame_);
 
+	FlushDeferredSingleSample();
 	EndCurRenderStep();
 
 	VKRStep *step = new VKRStep{ VKRStepType::READBACK_IMAGE };
@@ -1613,10 +1647,125 @@ static void CleanupRenderCommands(FastVec<VkRenderData> *cmds) {
 	}
 }
 
+void VulkanRenderManager::SwapParkedStep(ParkedStep *parked) {
+	std::swap(curRenderStep_, parked->step);
+	std::swap(curStepHasViewport_, parked->hasViewport);
+	std::swap(curStepHasScissor_, parked->hasScissor);
+	std::swap(curPipelineFlags_, parked->pipelineFlags);
+	std::swap(curRenderArea_, parked->renderArea);
+	std::swap(pipelinesToCheck_, parked->pipelinesToCheck);
+}
+
+void VulkanRenderManager::BeginDeferredSingleSample() {
+	_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == VKRStepType::RENDER);
+	if (deferredActive_ || !CurrentStepMultisampled()) {
+		return;
+	}
+	VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+	if (deferredParked_.step && deferredParked_.step->render.framebuffer != fb) {
+		FlushDeferredSingleSample();
+		BindFramebufferAsRenderTarget(fb, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, 0, 0.0f, 0, "AfterDeferred", nullptr);
+		if (!CurrentStepMultisampled()) {
+			return;
+		}
+	}
+	if (!deferredParked_.step) {
+		// Loads what the multisampled pass resolved: it runs first.
+		VKRStep *step = new VKRStep{ VKRStepType::RENDER };
+		step->render.framebuffer = fb;
+		step->render.swapchain = nullptr;
+		step->render.colorLoad = VKRRenderPassLoadAction::KEEP;
+		step->render.depthLoad = VKRRenderPassLoadAction::KEEP;
+		step->render.stencilLoad = VKRRenderPassLoadAction::KEEP;
+		step->render.colorStore = VKRRenderPassStoreAction::STORE;
+		step->render.depthStore = VKRRenderPassStoreAction::STORE;
+		step->render.stencilStore = VKRRenderPassStoreAction::STORE;
+		step->render.clearColor = 0;
+		step->render.clearDepth = 0.0f;
+		step->render.clearStencil = 0;
+		step->render.numDraws = 0;
+		step->render.numReads = 0;
+		step->render.singleSample = true;
+		step->render.finalColorLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		step->render.finalDepthStencilLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		step->render.pipelineFlags = (PipelineFlags)0;
+		step->render.renderArea.offset = {};
+		step->render.renderArea.extent = { (uint32_t)curWidth_, (uint32_t)curHeight_ };
+		step->tag = "DeferredSingleSample";
+		deferredParked_ = ParkedStep{};
+		deferredParked_.step = step;
+		deferredParked_.renderArea.Reset();
+	}
+	SwapParkedStep(&deferredParked_);
+	deferredActive_ = true;
+	if (invalidationCallback_) {
+		invalidationCallback_(InvalidationCallbackFlags::RENDER_PASS_STATE);
+	}
+}
+
+void VulkanRenderManager::EndDeferredSingleSample() {
+	if (!deferredActive_) {
+		return;
+	}
+	SwapParkedStep(&deferredParked_);
+	deferredActive_ = false;
+	if (invalidationCallback_) {
+		invalidationCallback_(InvalidationCallbackFlags::RENDER_PASS_STATE);
+	}
+}
+
+void VulkanRenderManager::FlushDeferredSingleSample() {
+	if (!deferredParked_.step) {
+		return;
+	}
+	if (deferredActive_) {
+		EndDeferredSingleSample();
+	}
+	// The multisampled pass first, then the deferred one after it.
+	EndCurRenderStep();
+	SwapParkedStep(&deferredParked_);
+	VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+	steps_.push_back(curRenderStep_);
+	EndCurRenderStep();
+	deferredParked_ = ParkedStep{};
+	// Its samples don't have what the deferred pass drew.
+	fb->singleSampleTail = true;
+	if (invalidationCallback_) {
+		invalidationCallback_(InvalidationCallbackFlags::RENDER_PASS_STATE);
+	}
+}
+
+void VulkanRenderManager::RenderSingleSampleUntilCleared() {
+	_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == VKRStepType::RENDER);
+	VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+	if (!fb || fb->sampleCount == VK_SAMPLE_COUNT_1_BIT || curRenderStep_->render.singleSample) {
+		return;
+	}
+	// The multisampled pass ends with its resolve, into the images the rest is drawn into.
+	fb->singleSampleTail = true;
+	BindFramebufferAsRenderTarget(fb, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, 0, 0.0f, 0, "SingleSampleTail", nullptr);
+}
+
+void VulkanRenderManager::FinishDeferredSingleSample() {
+	if (!deferredParked_.step) {
+		return;
+	}
+	VKRFramebuffer *fb = deferredParked_.step->render.framebuffer;
+	FlushDeferredSingleSample();
+	BindFramebufferAsRenderTarget(fb, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, 0, 0.0f, 0, "AfterDeferred", nullptr);
+}
+
 void VulkanRenderManager::Clear(uint32_t clearColor, float clearZ, int clearStencil, int clearMask) {
 	_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == VKRStepType::RENDER);
 	if (!clearMask)
 		return;
+
+	// A clear after deferred drawing goes after it.
+	if (deferredParked_.step) {
+		VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+		FlushDeferredSingleSample();
+		BindFramebufferAsRenderTarget(fb, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, 0, 0.0f, 0, "ClearAfterDeferred", nullptr);
+	}
 
 	// If this is the first drawing command or clears everything, merge it into the pass.
 	int allAspects = VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -1639,6 +1788,14 @@ void VulkanRenderManager::Clear(uint32_t clearColor, float clearZ, int clearSten
 		// In case there were commands already.
 		curRenderStep_->render.numDraws = 0;
 		RemoveDrawCommands(&curRenderStep_->commands);
+
+		// Cleared entirely, a multisampled framebuffer has its samples again (RenderSingleSampleUntilCleared()). Not
+		// once a pipeline reading the framebuffer was used, which only a single-sampled pass can have.
+		VKRFramebuffer *fb = curRenderStep_->render.framebuffer;
+		if (fb && curRenderStep_->render.singleSample && clearMask == allAspects && !(curPipelineFlags_ & PipelineFlags::USES_INPUT_ATTACHMENT)) {
+			curRenderStep_->render.singleSample = false;
+			fb->singleSampleTail = false;
+		}
 	} else if (MergeDepthStencilClear(clearMask, clearZ, clearStencil)) {
 		// Done.
 	} else {
@@ -1687,6 +1844,11 @@ bool VulkanRenderManager::MergeDepthStencilClear(int clearMask, float clearZ, in
 }
 
 void VulkanRenderManager::CopyFramebuffer(VKRFramebuffer *src, VkRect2D srcRect, VKRFramebuffer *dst, VkOffset2D dstPos, VkImageAspectFlags aspectMask, const char *tag) {
+	if (deferredParked_.step && (deferredParked_.step->render.framebuffer == src || deferredParked_.step->render.framebuffer == dst)) {
+		FlushDeferredSingleSample();
+	} else if (deferredActive_) {
+		EndDeferredSingleSample();
+	}
 #ifdef _DEBUG
 	SanityCheckPassesOnAdd(dst, nullptr);
 #endif
@@ -1763,6 +1925,11 @@ void VulkanRenderManager::CopyFramebuffer(VKRFramebuffer *src, VkRect2D srcRect,
 
 	VKRStep *step = new VKRStep{ VKRStepType::COPY };
 
+	// Samples left behind aren't copied, and the destination's own are then behind too.
+	step->copy.singleSample = src->singleSampleTail || dst->singleSampleTail;
+	if (src->singleSampleTail && dst->sampleCount != VK_SAMPLE_COUNT_1_BIT) {
+		dst->singleSampleTail = true;
+	}
 	step->copy.aspectMask = aspectMask;
 	step->copy.src = src;
 	step->copy.srcRect = srcRect;
@@ -1778,6 +1945,11 @@ void VulkanRenderManager::CopyFramebuffer(VKRFramebuffer *src, VkRect2D srcRect,
 }
 
 void VulkanRenderManager::BlitFramebuffer(VKRFramebuffer *src, VkRect2D srcRect, VKRFramebuffer *dst, VkRect2D dstRect, VkImageAspectFlags aspectMask, VkFilter filter, const char *tag) {
+	if (deferredParked_.step && (deferredParked_.step->render.framebuffer == src || deferredParked_.step->render.framebuffer == dst)) {
+		FlushDeferredSingleSample();
+	} else if (deferredActive_) {
+		EndDeferredSingleSample();
+	}
 #ifdef _DEBUG
 	SanityCheckPassesOnAdd(dst, nullptr);
 #endif
@@ -1840,6 +2012,12 @@ void VulkanRenderManager::BlitFramebuffer(VKRFramebuffer *src, VkRect2D srcRect,
 VkImageView VulkanRenderManager::BindFramebufferAsTexture(VKRFramebuffer *fb, int binding, VkImageAspectFlags aspectBit, int layer, bool samples) {
 	_dbg_assert_(curRenderStep_ != nullptr);
 	_dbg_assert_(fb != nullptr);
+	if (deferredParked_.step && deferredParked_.step->render.framebuffer == fb) {
+		// Read with what was deferred. Only another pass can read it, so it's not the one recording.
+		VKRFramebuffer *target = curRenderStep_->render.framebuffer;
+		FlushDeferredSingleSample();
+		BindFramebufferAsRenderTarget(target, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, VKRRenderPassLoadAction::KEEP, 0, 0.0f, 0, "AfterDeferredRead", nullptr);
+	}
 
 	// We don't support texturing from stencil, neither do we support texturing from depth|stencil together (nonsensical).
 	_dbg_assert_(aspectBit == VK_IMAGE_ASPECT_COLOR_BIT || aspectBit == VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -1892,6 +2070,7 @@ VkImageView VulkanRenderManager::BindFramebufferAsTexture(VKRFramebuffer *fb, in
 // Sends the collected commands to the render thread. Submit-latency should be
 // measured from here, probably.
 void VulkanRenderManager::Finish() {
+	FlushDeferredSingleSample();
 	EndCurRenderStep();
 
 	// Let's do just a bit of cleanup on render commands now.
@@ -2151,6 +2330,10 @@ VKRPipelineLayout *VulkanRenderManager::CreatePipelineLayout(BindingType *bindin
 			bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 			bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 			break;
+		case BindingType::INPUT_ATTACHMENT:
+			bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+			bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+			break;
 		case BindingType::UNIFORM_BUFFER_COMPUTE:
 			bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -2320,6 +2503,15 @@ void VKRPipelineLayout::FlushDescSets(VulkanContext *vulkan, int frame, QueuePro
 				imageInfo[numImages].imageView = data[i].image.view;
 				imageInfo[numImages].sampler = data[i].image.sampler;
 				writes[numWrites].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[numWrites].pImageInfo = &imageInfo[numImages];
+				writes[numWrites].pBufferInfo = nullptr;
+				numImages++;
+				break;
+			case BindingType::INPUT_ATTACHMENT:
+				imageInfo[numImages].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+				imageInfo[numImages].imageView = data[i].image.view;
+				imageInfo[numImages].sampler = VK_NULL_HANDLE;
+				writes[numWrites].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
 				writes[numWrites].pImageInfo = &imageInfo[numImages];
 				writes[numWrites].pBufferInfo = nullptr;
 				numImages++;

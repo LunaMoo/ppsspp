@@ -34,6 +34,7 @@
 #include "Core/CoreParameter.h"
 #include "Core/Debugger/MemBlockInfo.h"
 #include "GPU/Common/DrawEngineCommon.h"
+#include "GPU/Common/EffectBlendState.h"
 #include "GPU/Common/FramebufferManagerCommon.h"
 #include "GPU/Common/TextureDecoder.h"
 #include "GPU/Common/PresentationCommon.h"
@@ -1613,6 +1614,31 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 		// Self-texturing, need a copy currently (some backends can potentially support it though).
 		WARN_LOG_ONCE(selfTextureCopy, Log::G3D, "Attempting to texture from current render target (src=%08x / target=%08x / flags=%d), making a copy", framebuffer->fb_address, currentRenderVfb_->fb_address, flags);
 		// TODO: Maybe merge with bvfbs_?  Not sure if those could be packing, and they're created at a different size.
+		if (flags & BINDFBCOLOR_ROUND_SHARE) {
+			// Exact 16-bit blending's shared copy: good for this draw unless what's under it was written over since,
+			// or as many draws sharing it already stack there as the setting allows. Checked here, where it's known
+			// that the draw blends (whether it does depends on its vertex alpha too).
+			roundShareUsed_ = true;
+			const DrawnBounds shareBounds = shaderReadBounds_.IsEmpty() ? DrawnBounds{ 0, 0, 4096, 4096 } : shaderReadBounds_;
+			if (roundShareCopy_ && roundShareVfb_ == framebuffer && !RoundShareOverwritten(shareBounds) && NoteRoundShareDraw(shareBounds) < ColorRoundingShareDraws()) {
+				draw_->BindFramebufferAsTexture(roundShareCopy_, stage, Draw::Aspect::COLOR_BIT, layer);
+				return true;
+			}
+			Draw::Framebuffer *shareCopy = GetTempFBO(TempFBO::ROUND_SHARE, framebuffer->renderWidth, framebuffer->renderHeight);
+			if (shareCopy) {
+				VirtualFramebuffer copyInfo = *framebuffer;
+				copyInfo.fbo = shareCopy;
+				BlitFramebuffer(&copyInfo, 0, 0, framebuffer, 0, 0, framebuffer->drawnWidth, framebuffer->drawnHeight, 0, RASTER_COLOR, "RoundShareCopy");
+				RebindFramebuffer("After RoundShareCopy");
+				draw_->BindFramebufferAsTexture(shareCopy, stage, Draw::Aspect::COLOR_BIT, layer);
+				roundShareCopy_ = shareCopy;
+				roundShareVfb_ = framebuffer;
+				roundShareOverwritten_.Clear();
+				roundShareDrawCount_ = 0;
+				NoteRoundShareDraw(shareBounds);
+				return true;
+			}
+		}
 		if (currentFramebufferCopy_ && (flags & BINDFBCOLOR_UNCACHED) == 0 && currentFramebufferCopyPartial_) {
 			// Only part was copied, for the same texture still in the cache: good if this reads inside it.
 			int x, y, w, h;
@@ -1720,6 +1746,12 @@ void FramebufferManagerCommon::CopyFramebufferForColorTexture(VirtualFramebuffer
 	if (SelfTextureReadRect(src, flags, &x, &y, &w, &h)) {
 		// We'll have to reapply these next time since we cropped to UV.
 		gstate_c.Dirty(DIRTY_TEXTURE_PARAMS);
+	} else if ((flags & BINDFBCOLOR_UNCACHED) && !shaderReadBounds_.IsEmpty()) {
+		// A blend or logic op in the shader, reading only where it draws.
+		x = std::max(shaderReadBounds_.x1, 0);
+		y = std::max(shaderReadBounds_.y1, 0);
+		w = std::min(shaderReadBounds_.x2, (int)src->drawnWidth) - x;
+		h = std::min(shaderReadBounds_.y2, (int)src->drawnHeight) - y;
 	}
 	if (copied) {
 		*copied = DrawnBounds{ x, y, x + w, y + h };
@@ -3521,7 +3553,8 @@ bool FramebufferManagerCommon::ShouldMultisample(const VirtualFramebuffer *vfb) 
 }
 
 Draw::Framebuffer *FramebufferManagerCommon::CopyColorSample0(VirtualFramebuffer *vfb) {
-	if (!vfb->fbo || vfb->fbo->MultiSampleLevel() == 0) {
+	// Drawn on without its samples, the resolved image has it all.
+	if (!vfb->fbo || vfb->fbo->MultiSampleLevel() == 0 || !vfb->fbo->SamplesUpToDate()) {
 		return nullptr;
 	}
 	Draw2DPipeline *pipeline = Get2DPipeline(DRAW2D_COPY_COLOR_SAMPLE0);
@@ -3539,6 +3572,31 @@ Draw::Framebuffer *FramebufferManagerCommon::CopyColorSample0(VirtualFramebuffer
 	gstate_c.Dirty(DIRTY_ALL_RENDER_STATE);
 	RebindFramebuffer("After CopyColorSample0");
 	return copy;
+}
+
+bool FramebufferManagerCommon::RestoreSamples(VirtualFramebuffer *vfb) {
+	if (!vfb || !vfb->fbo || vfb->fbo->MultiSampleLevel() == 0 || vfb->fbo->SamplesUpToDate()) {
+		return false;
+	}
+	Draw2DPipeline *copyPipeline = Get2DPipeline(DRAW2D_COPY_COLOR);
+	if (!copyPipeline) {
+		return false;
+	}
+	const int w = vfb->fbo->Width();
+	const int h = vfb->fbo->Height();
+	Draw::Framebuffer *copy = GetTempFBO(TempFBO::MSAA_RESTORE, w, h);
+	if (!copy) {
+		return false;
+	}
+	// Its color has it all: the edges drawn before resolved, and what was drawn on after. Every sample gets that,
+	// which looks the same, and the geometry drawn next smooths its own edges again.
+	BlitUsingRaster(vfb->fbo, 0.0f, 0.0f, w, h, copy, 0.0f, 0.0f, w, h, false, vfb->renderScaleFactor, copyPipeline, "MSAARestoreCopy");
+	vfb->fbo->MarkSamplesUpToDate();
+	BlitUsingRaster(copy, 0.0f, 0.0f, w, h, vfb->fbo, 0.0f, 0.0f, w, h, false, vfb->renderScaleFactor, copyPipeline, "MSAARestore");
+	draw_->Invalidate(InvalidationFlags::CACHED_RENDER_STATE);
+	gstate_c.Dirty(DIRTY_ALL_RENDER_STATE);
+	RebindFramebuffer("After RestoreSamples");
+	return true;
 }
 
 Draw::Framebuffer *FramebufferManagerCommon::GetTempFBO(TempFBO reason, u16 w, u16 h, int msaaLevel) {

@@ -488,7 +488,10 @@ enum : u32 {
 	GPU_USE_SAMPLER_LOD_CONTROL = FLAG_BIT(15),
 	GPU_USE_DEPTH_TEXTURE = FLAG_BIT(16),
 	GPU_USE_TEX_SAMPLING_BOUNDS = FLAG_BIT(17),  // Texture sampling stays inside each through-mode triangle's texture bounds (v_texbounds).
-	// Free bit: 18
+	// Vulkan without framebuffer fetch: a draw that reads the framebuffer a primitive at a time (ReadsFramebufferPerDraw())
+	// reads the render target itself as an input attachment, after a barrier, instead of a copy (UsesFramebufferFeedback()).
+	GPU_USE_FRAMEBUFFER_FEEDBACK = FLAG_BIT(18),
+	// Free bits: none
 	GPU_USE_FRAMEBUFFER_ARRAYS = FLAG_BIT(19),
 	GPU_USE_FRAMEBUFFER_FETCH = FLAG_BIT(20),
 	GPU_USE_FULL_PRECISION_IN_FRAGMENT = FLAG_BIT(21),  // Required for the min-max/depthclamp in fragment shader stuff
@@ -577,6 +580,12 @@ struct GPUStateCache {
 	void SetTruncateBilinear(bool truncate) {
 		if (truncate != truncateBilinear) {
 			truncateBilinear = truncate;
+			Dirty(DIRTY_FRAGMENTSHADER_STATE);
+		}
+	}
+	void SetTextureMagLinear(bool linear) {
+		if (linear != textureMagLinear) {
+			textureMagLinear = linear;
 			Dirty(DIRTY_FRAGMENTSHADER_STATE);
 		}
 	}
@@ -675,6 +684,8 @@ public:
 	// The bound texture is a framebuffer "Lower resolution for effects" calls an effect buffer (see
 	// FramebufferManagerCommon::IsEffectFramebuffer), which "Keep effects soft" leaves alone.
 	bool textureEffectBuffer;
+	// The texture's magnification filter is linear (the GE's filter, for "16-bit color rounding": Accurate).
+	bool textureMagLinear;
 
 	// Cached 4x4 products of the matrices.
 	// Useful for culling and extracing the final Z from vertices (so we can check if clipping is needed).
@@ -741,6 +752,8 @@ public:
 	u32 curRTHeight;
 	u32 curRTRenderWidth;
 	u32 curRTRenderHeight;
+	// Whether the render target is multisampled (small ones aren't, see ShouldMultisample()).
+	bool curRTMultisampled;
 
 	void SetCurRTOffset(int xoff, int yoff) {
 		if (xoff != curRTOffsetX || yoff != curRTOffsetY) {

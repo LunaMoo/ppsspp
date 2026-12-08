@@ -954,6 +954,7 @@ static constexpr const char *skipGPUReadbackModeNames[] = { "No", "Skip", "Copy 
 static constexpr const char *depthRasterModeNames[] = { "Auto", "Low", "Off", "Always on" };
 static constexpr const char *frameRateLimit30Names[] = { "Auto", "Always", "Off" };
 static constexpr const char *round16BitColorNames[] = { "Off", "Accurate", "Smooth" };
+static constexpr const char *round16BitExactNames[] = { "Off", "On", "Read without copies" };
 static constexpr const char *bloomHackNames[] = { "Off", "Safe", "Balanced", "Aggressive", "Auto", "Auto (smooth)" };
 static constexpr const char *inflightFramesNames[] = { "No buffer", "Up to 1", "Up to 2" };
 static constexpr const char *texScalingTypeNames[] = { "xBRZ", "Hybrid", "Bicubic", "Hybrid + Bicubic" };
@@ -1091,8 +1092,10 @@ static constexpr ConfigSetting graphicsSettings[] = {
 		.Label(I18NCat::GRAPHICS, "Effects opacity").Range(0, 100, 5).Units("%").ZeroLabel("Off"),
 	ConfigSetting("Round16BitColor", SETTING(g_Config, iRound16BitColor), 0, CfgFlag::PER_GAME)
 		.Label(I18NCat::GRAPHICS, "16-bit color rounding").Choices(round16BitColorNames),
-	ConfigSetting("Round16BitColorExact", SETTING(g_Config, bRound16BitColorExact), false, CfgFlag::PER_GAME)
-		.Label(I18NCat::GRAPHICS, "Exact 16-bit blending"),
+	ConfigSetting("Round16BitColorExact", SETTING(g_Config, iRound16BitColorExact), 0, CfgFlag::PER_GAME)
+		.Label(I18NCat::GRAPHICS, "Exact 16-bit blending").Choices(round16BitExactNames),
+	ConfigSetting("Round16BitColorPSPDither", SETTING(g_Config, bRound16BitColorPSPDither), false, CfgFlag::PER_GAME)
+		.Label(I18NCat::GRAPHICS, "Dither at PSP resolution"),
 
 	ConfigSetting("TextureShader", SETTING(g_Config, sTextureShaderName), "Off", CfgFlag::PER_GAME),
 	ConfigSetting("TextureSamplingShader", SETTING(g_Config, sTextureSamplingShader), "Off", CfgFlag::PER_GAME | CfgFlag::REPORT),

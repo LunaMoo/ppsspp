@@ -269,6 +269,10 @@ void VulkanQueueRunner::PreprocessSteps(std::vector<VKRStep *> &steps) {
 				decltype(steps[i]->render) &render_i = steps[i]->render;
 				if (steps[i]->stepType == VKRStepType::RENDER &&
 					render_i.framebuffer == render_j.framebuffer) {
+					if (render_i.singleSample != render_j.singleSample) {
+						// One with the samples, one without (VKRFramebuffer::singleSampleTail).
+						break;
+					}
 					if (render_i.colorLoad != VKRRenderPassLoadAction::CLEAR) {
 						render_i.colorLoad = VKRRenderPassLoadAction::CLEAR;
 						render_i.clearColor = render_j.clearColor;
@@ -976,7 +980,7 @@ void VulkanQueueRunner::ApplyRenderPassMerge(std::vector<VKRStep *> &steps) {
 				case VKRStepType::RENDER:
 					if (steps[j]->render.framebuffer == fb) {
 						// Prevent Unknown's example case from https://github.com/hrydgard/ppsspp/pull/12242
-						if (renderHasClear(steps[j]) || steps[j]->dependencies.contains(touchedFramebuffers)) {
+						if (renderHasClear(steps[j]) || steps[j]->dependencies.contains(touchedFramebuffers) || steps[j]->render.singleSample != render_i.singleSample) {
 							goto done_fb;
 						} else {
 							// Safe to merge, great.
@@ -1123,6 +1127,9 @@ void VulkanQueueRunner::LogRenderPass(const VKRStep &pass, bool verbose) {
 			case VKRRenderCommand::DEBUG_ANNOTATION:
 				INFO_LOG(Log::G3D, "  DebugAnnotation(%s)", cmd.debugAnnotation.annotation);
 				break;
+			case VKRRenderCommand::FRAMEBUFFER_READ_BARRIER:
+				INFO_LOG(Log::G3D, "  FramebufferReadBarrier");
+				break;
 
 			case VKRRenderCommand::NUM_RENDER_COMMANDS:
 				break;
@@ -1261,7 +1268,7 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 		const VkRenderData &c = commands[i];
 #ifdef _DEBUG
 		if (profile.enabled) {
-			if ((size_t)step.stepType < ARRAY_SIZE(profile.commandCounts)) {
+			if ((size_t)c.cmd < ARRAY_SIZE(profile.commandCounts)) {
 				profile.commandCounts[(size_t)c.cmd]++;
 			}
 		}
@@ -1457,6 +1464,17 @@ void VulkanQueueRunner::PerformRenderPass(const VKRStep &step, VkCommandBuffer c
 			}
 			break;
 
+		case VKRRenderCommand::FRAMEBUFFER_READ_BARRIER:
+			// Within the pass, as its self-dependency allows (see CreateRenderPass).
+			if (RenderPassTypeHasFeedback(rpType)) {
+				VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+				barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+				barrier.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+				vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+					VK_DEPENDENCY_BY_REGION_BIT, 1, &barrier, 0, nullptr, 0, nullptr);
+			}
+			break;
+
 		default:
 			UNREACHABLE();
 			break;
@@ -1504,7 +1522,7 @@ VKRRenderPass *VulkanQueueRunner::PerformBindFramebufferAsRenderTarget(const VKR
 
 		VKRFramebuffer *fb = step.render.framebuffer;
 		framebuf = fb->Get(renderPass, step.render.renderPassType);
-		sampleCount = fb->sampleCount;
+		sampleCount = step.render.singleSample ? VK_SAMPLE_COUNT_1_BIT : fb->sampleCount;
 		_dbg_assert_(framebuf != VK_NULL_HANDLE);
 		w = fb->width;
 		h = fb->height;
@@ -1648,7 +1666,7 @@ void VulkanQueueRunner::PerformCopy(const VKRStep &step, VkCommandBuffer cmd) {
 		}
 	}
 
-	bool multisampled = src->sampleCount != VK_SAMPLE_COUNT_1_BIT && dst->sampleCount != VK_SAMPLE_COUNT_1_BIT;
+	bool multisampled = src->sampleCount != VK_SAMPLE_COUNT_1_BIT && dst->sampleCount != VK_SAMPLE_COUNT_1_BIT && !step.copy.singleSample;
 	if (multisampled) {
 		// If both the targets are multisampled, copy the msaa targets too.
 		// For that, we need to transition them from their normally permanent VK_*_ATTACHMENT_OPTIMAL layouts, and then back.
@@ -2102,6 +2120,7 @@ const char *VKRRenderCommandToString(VKRRenderCommand cmd) {
 		"DRAW_INDEXED",
 		"PUSH_CONSTANTS",
 		"DEBUG_ANNOTATION",
+		"FRAMEBUFFER_READ_BARRIER",
 	};
 	if ((int)cmd < ARRAY_SIZE(str)) {
 		return str[(int)cmd];
