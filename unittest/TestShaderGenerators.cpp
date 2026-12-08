@@ -572,7 +572,14 @@ bool TestShaderGenerators() {
 
 	// Again with each built-in texture sampling shader, without and with the per-sprite bounds (which add a
 	// varying). They're read from assets/shaders, looked for from the usual working directories.
-	const char *const samplingFiles[] = { "tex_sample_xbrz.fsh", "tex_sample_xbr.fsh", "tex_sample_omniscale.fsh", "tex_sample_sharp_bilinear.fsh" };
+	const char *const samplingFiles[] = {
+		"tex_sample_xbrz.fsh", "tex_sample_xbr.fsh", "tex_sample_omniscale.fsh", "tex_sample_sharp_bilinear.fsh",
+		"tex_sample_scalefx.fsh", "tex_sample_scalefx_lv4.fsh", "tex_sample_scalefx_lv3.fsh",
+		"tex_sample_scale3xsfx.fsh", "tex_sample_scale2xsfx.fsh", "tex_sample_sabr.fsh", "tex_sample_mmpx.fsh",
+		"tex_sample_scale2x.fsh", "tex_sample_eagle.fsh", "tex_sample_2xsai.fsh", "tex_sample_supereagle.fsh",
+		"tex_sample_hq2x.fsh", "tex_sample_scalehq4x.fsh", "tex_sample_ddt.fsh", "tex_sample_catmull_rom.fsh",
+		"tex_sample_lanczos2.fsh", "tex_sample_jinc2.fsh", "tex_sample_pixel_aa.fsh",
+	};
 	const Path shaderDirs[] = { Path("assets/shaders"), Path("../assets/shaders"), File::GetExeDirectory() / "assets/shaders", File::GetExeDirectory() / "../../../assets/shaders" };
 	bool samplingResult = true;
 	for (const char *file : samplingFiles) {
