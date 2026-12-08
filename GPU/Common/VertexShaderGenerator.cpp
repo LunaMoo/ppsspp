@@ -320,7 +320,7 @@ bool GenerateVertexShader(const VShaderID &id, char *buffer, const ShaderLanguag
 
 		WRITE(p, "  %s v_fogdepth : TEXCOORD1;\n", fogType);
 		// D3D11 links the stages by order, so the fragment shader (which always has it here) can leave out only the
-		// ones after it.
+		// ones after it: v_texclamp when its texture is clamped in the shader instead.
 		WRITE(p, "  vec4 gl_Position   : SV_Position;\n");
 		if (fsMinmaxDiscard || fsDepthClamp) {
 			WRITE(p, "  highp vec2 v_zw : TEXCOORD2;\n");
