@@ -703,60 +703,52 @@ static bool __AudioMixSRC(AudioSRCChannel &chan) {
 	return woke;
 }
 
-// The PSP's sound modes (the sound button's tone settings, PSPSoundMode), as an equalizer on the
-// game's mixed output. The manual only describes them (HEAVY strengthens bass and treble for an
-// intense sound, POPS the mid-range for vocals, JAZZ bass and treble for a balanced sound, UNIQUE
-// bass, treble and the mid-range), so each is a low shelf, a mid peak and a high shelf following
-// that, with the gain taken down a little first so the boosts clip less. (A PSP itself keeps the tone at
-// OFF while a game runs, and only changes it with headphones in.)
+// The PSP's sound modes (the sound button's tone settings, PSPSoundMode), as the firmware does them:
+// impose hands the mode to sceVaudio (sceVaudioSetEffectType), which sends the Media Engine a 7-band
+// graphic equalizer setting (command 0x121) with the input taken down to 0x392CCF / 0x7FFFFF of
+// itself, about -7 dB, whenever a mode is on. The bands are peaking biquads at the third-octave
+// centres 63 Hz to 16 kHz, each at one of seven levels, from the ME firmware's coefficient table
+// (6.61 me_t2img.img, 44.1 kHz, Q22). They're RBJ peaking filters to its rounding, so they're
+// worked out here for whatever rate we mix at. (A PSP only uses them for sceVaudio's channel,
+// the XMB's music and video players, keeping games at OFF; here they apply to everything.)
 namespace {
 
-struct SoundModeBands {
-	float lowHz, lowDb;
-	float midHz, midQ, midDb;
-	float highHz, highDb;
-	float preampDb;
+static const float soundModeBandHz[7] = { 63.0f, 160.0f, 400.0f, 1000.0f, 2500.0f, 6300.0f, 16000.0f };
+
+// Each mode's level per band, from sceVaudio's table (6.61 vaudio.prx; a nibble per band, lowest
+// band first; 3 is flat): HEAVY 0x02343313, POPS 0x04332234, JAZZ 0x03224322, UNIQUE 0x01432331.
+// OFF sends 0x03333333.
+static const uint8_t soundModeLevels[(int)PSPSoundMode::COUNT][7] = {
+	{ 3, 3, 3, 3, 3, 3, 3 },  // OFF
+	{ 3, 1, 3, 3, 4, 3, 2 },  // HEAVY
+	{ 4, 3, 2, 2, 3, 3, 4 },  // POPS
+	{ 2, 2, 3, 4, 2, 2, 3 },  // JAZZ
+	{ 1, 3, 3, 2, 3, 4, 1 },  // UNIQUE
 };
 
-static const SoundModeBands soundModeBands[(int)PSPSoundMode::COUNT] = {
-	{},  // OFF
-	{ 100.0f, 6.0f, 1000.0f, 0.7f, -1.0f, 8000.0f, 5.0f, -3.0f },   // HEAVY
-	{ 100.0f, -1.0f, 1200.0f, 0.8f, 4.0f, 8000.0f, 1.0f, -2.0f },   // POPS
-	{ 150.0f, 3.0f, 1000.0f, 0.9f, -1.0f, 6000.0f, 3.0f, -1.5f },   // JAZZ
-	{ 100.0f, 4.0f, 1500.0f, 0.8f, 2.0f, 10000.0f, 4.0f, -2.0f },   // UNIQUE
-};
+// A level's gain, and the Q the table's filters have at it (half that in the 16 kHz band).
+static const float soundModeLevelDb[7] = { 10.0f, 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -10.0f };
+static const float soundModeLevelQ[7] = { 1.125f, 1.133f, 1.010f, 1.0f, 1.010f, 1.133f, 1.125f };
 
-// A biquad (RBJ's audio EQ cookbook), with its state for both channels.
+// The ME's input gain while a mode is on.
+static const float SOUND_MODE_PREAMP = (float)0x392CCF / (float)0x7FFFFF;
+
+// A peaking biquad (RBJ's audio EQ cookbook), with its state for both channels.
 struct Biquad {
 	float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
 	float z1[2]{}, z2[2]{};
 
-	void Set(float nb0, float nb1, float nb2, float a0, float na1, float na2) {
-		b0 = nb0 / a0; b1 = nb1 / a0; b2 = nb2 / a0;
-		a1 = na1 / a0; a2 = na2 / a0;
-	}
-	void LowShelf(float fs, float hz, float db) {
-		const float A = powf(10.0f, db / 40.0f);
-		const float w0 = 2.0f * 3.14159265f * hz / fs;
-		const float c = cosf(w0);
-		const float sa = sqrtf(2.0f * A) * sinf(w0);  // 2 * sqrt(A) * alpha, at a shelf slope of 1.
-		Set(A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa),
-			(A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa);
-	}
-	void HighShelf(float fs, float hz, float db) {
-		const float A = powf(10.0f, db / 40.0f);
-		const float w0 = 2.0f * 3.14159265f * hz / fs;
-		const float c = cosf(w0);
-		const float sa = sqrtf(2.0f * A) * sinf(w0);
-		Set(A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa),
-			(A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa);
-	}
 	void Peak(float fs, float hz, float q, float db) {
 		const float A = powf(10.0f, db / 40.0f);
 		const float w0 = 2.0f * 3.14159265f * hz / fs;
 		const float alpha = sinf(w0) / (2.0f * q);
 		const float c = cosf(w0);
-		Set(1 + alpha * A, -2 * c, 1 - alpha * A, 1 + alpha / A, -2 * c, 1 - alpha / A);
+		const float a0 = 1 + alpha / A;
+		b0 = (1 + alpha * A) / a0;
+		b1 = -2 * c / a0;
+		b2 = (1 - alpha * A) / a0;
+		a1 = -2 * c / a0;
+		a2 = (1 - alpha / A) / a0;
 	}
 	// Transposed direct form II.
 	float Process(int ch, float x) {
@@ -770,31 +762,34 @@ struct Biquad {
 struct SoundModeFilter {
 	int mode = -1;
 	int sampleRate = 0;
-	float preamp = 1.0f;
-	Biquad bands[3];
+	int bandCount = 0;
+	Biquad bands[7];
 
 	void Configure(int newMode, int fs) {
 		if (newMode == mode && fs == sampleRate)
 			return;
 		mode = newMode;
 		sampleRate = fs;
-		const SoundModeBands &b = soundModeBands[mode];
-		bands[0] = Biquad();
-		bands[1] = Biquad();
-		bands[2] = Biquad();
-		bands[0].LowShelf((float)fs, b.lowHz, b.lowDb);
-		bands[1].Peak((float)fs, b.midHz, b.midQ, b.midDb);
-		bands[2].HighShelf((float)fs, b.highHz, b.highDb);
-		preamp = powf(10.0f, b.preampDb / 20.0f);
+		bandCount = 0;
+		for (int i = 0; i < 7; i++) {
+			const int level = soundModeLevels[mode][i];
+			// Flat bands are left out. Bands too close to Nyquist can't be done at this rate.
+			if (level == 3 || soundModeBandHz[i] >= fs * 0.45f)
+				continue;
+			const float q = soundModeLevelQ[level] * (i == 6 ? 0.5f : 1.0f);
+			bands[bandCount] = Biquad();
+			bands[bandCount].Peak((float)fs, soundModeBandHz[i], q, soundModeLevelDb[level]);
+			bandCount++;
+		}
 	}
 
 	void Apply(const s32 *in, s32 *out, int frames) {
 		for (int i = 0; i < frames * 2; i++) {
 			const int ch = i & 1;
-			float x = (float)in[i] * preamp;
-			x = bands[0].Process(ch, x);
-			x = bands[1].Process(ch, x);
-			x = bands[2].Process(ch, x);
+			float x = (float)in[i] * SOUND_MODE_PREAMP;
+			for (int b = 0; b < bandCount; b++) {
+				x = bands[b].Process(ch, x);
+			}
 			out[i] = (s32)std::clamp(x, -2147483648.0f, 2147483520.0f);
 		}
 	}
