@@ -15,6 +15,9 @@
 // Official git repository and contact information can be found at
 // https://github.com/hrydgard/ppsspp and http://www.ppsspp.org/.
 
+#include <algorithm>
+#include <atomic>
+
 #include "Common/Serialize/Serializer.h"
 #include "Common/Serialize/SerializeFuncs.h"
 #include "Core/HLE/HLE.h"
@@ -28,6 +31,7 @@
 #include "Core/Config.h"
 #include "Core/MemMap.h"
 #include "Core/System.h"
+#include "Core/ConfigValues.h"
 
 // sceImpose handles overlays like low-battery icons, and some other popup/UI related things.
 
@@ -47,6 +51,16 @@ static u32 imposeChanges;
 static u32 imposeAvls;
 static u32 impose80000006;
 static u32 impose80000007;
+// Not reset by __ImposeInit, see __ImposeIsMuted.
+static std::atomic<bool> imposeMuted{ false };
+
+bool __ImposeIsMuted() {
+	return imposeMuted.load();
+}
+
+void __ImposeSetMuted(bool muted) {
+	imposeMuted.store(muted);
+}
 
 void __ImposeInit() {
 	language = GetPSPLanguage();
@@ -225,10 +239,14 @@ static int sceImposeGetParam(int param) {
 	case PSP_IMPOSE_80000007:
 		return hleLogDebug(Log::sceUtility, impose80000007);
 	case PSP_IMPOSE_MUTE:
+		return hleLogDebug(Log::sceUtility, imposeMuted.load() ? 1 : 0);
+	case PSP_IMPOSE_EQUALIZER_MODE:
+		// The sound button's setting. (A PSP has it at OFF while a game runs, but here it's what
+		// the game's sound is played with.)
+		return hleLogDebug(Log::sceUtility, std::clamp(g_Config.iPSPSoundMode, 0, (int)PSPSoundMode::COUNT - 1));
 	case PSP_IMPOSE_SOUND_REDUCTION:
 	case PSP_IMPOSE_BACKLIGHT_OFF_INTERVAL:
 		return hleLogDebug(Log::sceUtility, 0);
-	case PSP_IMPOSE_EQUALIZER_MODE:
 	case PSP_IMPOSE_TIME_FORMAT:
 	case PSP_IMPOSE_DATE_FORMAT:
 	case PSP_IMPOSE_LANGUAGE:
@@ -272,6 +290,12 @@ static int sceImposeSetParam(int param, int value) {
 		if (value < 0 || value >= 31)
 			return hleLogWarning(Log::sceUtility, SCE_KERNEL_ERROR_INVALID_VALUE);
 		imposeChanges |= PSP_IMPOSE_MAIN_VOLUME;
+		break;
+	case PSP_IMPOSE_MUTE:
+		if (value < 0 || value > 1)
+			return hleLogWarning(Log::sceUtility, SCE_KERNEL_ERROR_INVALID_VALUE);
+		imposeMuted.store(value != 0);
+		imposeChanges |= PSP_IMPOSE_MUTE;
 		break;
 	default:
 		// Recording the change is the part callers actually observe, through sceImposeChanges.

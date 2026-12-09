@@ -23,3 +23,9 @@ void Register_sceImpose();
 void Register_sceImpose_driver();
 void __ImposeInit();
 void __ImposeDoState(PointerWrap &p);
+
+// Muting with the sound (note) button, as impose does: the game's audio goes silent until the
+// button is pressed again or the volume changes. This is the host's state, like the volume, so
+// it isn't in savestates and lasts across games. Safe to call from any thread.
+bool __ImposeIsMuted();
+void __ImposeSetMuted(bool muted);

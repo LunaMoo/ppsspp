@@ -18,6 +18,7 @@
 #include <atomic>
 #include <mutex>
 #include <algorithm>
+#include <cmath>
 
 #include "Common/Common.h"
 #include "Common/File/Path.h"
@@ -43,6 +44,7 @@
 #include "Core/HLE/sceKernel.h"
 #include "Core/HLE/sceKernelThread.h"
 #include "Core/HLE/sceKernelInterrupt.h"
+#include "Core/HLE/sceImpose.h"
 #include "Core/HW/MeMMIO.h"
 #include "Core/MIPS/MeCore.h"
 #include "Core/Util/AudioFormat.h"
@@ -701,6 +703,120 @@ static bool __AudioMixSRC(AudioSRCChannel &chan) {
 	return woke;
 }
 
+// The PSP's sound modes (the sound button's tone settings, PSPSoundMode), as an equalizer on the
+// game's mixed output. The manual only describes them (HEAVY strengthens bass and treble for an
+// intense sound, POPS the mid-range for vocals, JAZZ bass and treble for a balanced sound, UNIQUE
+// bass, treble and the mid-range), so each is a low shelf, a mid peak and a high shelf following
+// that, with the gain taken down a little first so the boosts clip less. (A PSP itself keeps the tone at
+// OFF while a game runs, and only changes it with headphones in.)
+namespace {
+
+struct SoundModeBands {
+	float lowHz, lowDb;
+	float midHz, midQ, midDb;
+	float highHz, highDb;
+	float preampDb;
+};
+
+static const SoundModeBands soundModeBands[(int)PSPSoundMode::COUNT] = {
+	{},  // OFF
+	{ 100.0f, 6.0f, 1000.0f, 0.7f, -1.0f, 8000.0f, 5.0f, -3.0f },   // HEAVY
+	{ 100.0f, -1.0f, 1200.0f, 0.8f, 4.0f, 8000.0f, 1.0f, -2.0f },   // POPS
+	{ 150.0f, 3.0f, 1000.0f, 0.9f, -1.0f, 6000.0f, 3.0f, -1.5f },   // JAZZ
+	{ 100.0f, 4.0f, 1500.0f, 0.8f, 2.0f, 10000.0f, 4.0f, -2.0f },   // UNIQUE
+};
+
+// A biquad (RBJ's audio EQ cookbook), with its state for both channels.
+struct Biquad {
+	float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+	float z1[2]{}, z2[2]{};
+
+	void Set(float nb0, float nb1, float nb2, float a0, float na1, float na2) {
+		b0 = nb0 / a0; b1 = nb1 / a0; b2 = nb2 / a0;
+		a1 = na1 / a0; a2 = na2 / a0;
+	}
+	void LowShelf(float fs, float hz, float db) {
+		const float A = powf(10.0f, db / 40.0f);
+		const float w0 = 2.0f * 3.14159265f * hz / fs;
+		const float c = cosf(w0);
+		const float sa = sqrtf(2.0f * A) * sinf(w0);  // 2 * sqrt(A) * alpha, at a shelf slope of 1.
+		Set(A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa),
+			(A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa);
+	}
+	void HighShelf(float fs, float hz, float db) {
+		const float A = powf(10.0f, db / 40.0f);
+		const float w0 = 2.0f * 3.14159265f * hz / fs;
+		const float c = cosf(w0);
+		const float sa = sqrtf(2.0f * A) * sinf(w0);
+		Set(A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa),
+			(A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa);
+	}
+	void Peak(float fs, float hz, float q, float db) {
+		const float A = powf(10.0f, db / 40.0f);
+		const float w0 = 2.0f * 3.14159265f * hz / fs;
+		const float alpha = sinf(w0) / (2.0f * q);
+		const float c = cosf(w0);
+		Set(1 + alpha * A, -2 * c, 1 - alpha * A, 1 + alpha / A, -2 * c, 1 - alpha / A);
+	}
+	// Transposed direct form II.
+	float Process(int ch, float x) {
+		const float y = b0 * x + z1[ch];
+		z1[ch] = b1 * x - a1 * y + z2[ch];
+		z2[ch] = b2 * x - a2 * y;
+		return y;
+	}
+};
+
+struct SoundModeFilter {
+	int mode = -1;
+	int sampleRate = 0;
+	float preamp = 1.0f;
+	Biquad bands[3];
+
+	void Configure(int newMode, int fs) {
+		if (newMode == mode && fs == sampleRate)
+			return;
+		mode = newMode;
+		sampleRate = fs;
+		const SoundModeBands &b = soundModeBands[mode];
+		bands[0] = Biquad();
+		bands[1] = Biquad();
+		bands[2] = Biquad();
+		bands[0].LowShelf((float)fs, b.lowHz, b.lowDb);
+		bands[1].Peak((float)fs, b.midHz, b.midQ, b.midDb);
+		bands[2].HighShelf((float)fs, b.highHz, b.highDb);
+		preamp = powf(10.0f, b.preampDb / 20.0f);
+	}
+
+	void Apply(const s32 *in, s32 *out, int frames) {
+		for (int i = 0; i < frames * 2; i++) {
+			const int ch = i & 1;
+			float x = (float)in[i] * preamp;
+			x = bands[0].Process(ch, x);
+			x = bands[1].Process(ch, x);
+			x = bands[2].Process(ch, x);
+			out[i] = (s32)std::clamp(x, -2147483648.0f, 2147483520.0f);
+		}
+	}
+};
+
+}  // namespace
+
+static SoundModeFilter soundModeFilter;
+static s32 soundModeBuffer[hwBlockSize * 2];
+
+// mixBuffer through the sound mode, or mixBuffer itself when it's OFF.
+static const s32 *__AudioApplySoundMode() {
+	const int mode = g_Config.iPSPSoundMode;
+	if (mode <= (int)PSPSoundMode::OFF || mode >= (int)PSPSoundMode::COUNT) {
+		soundModeFilter.mode = -1;  // Start clean when it's turned on again.
+		return mixBuffer;
+	}
+	soundModeFilter.Configure(mode, mixFrequency);
+	soundModeFilter.Apply(mixBuffer, soundModeBuffer, hwBlockSize);
+	return soundModeBuffer;
+}
+
 // Mix samples from the various audio channels into a single sample queue, managed by the backend implementation.
 void __AudioUpdate(bool resetRecording) {
 	// AUDIO throttle doesn't really work on the PSP since the mixing intervals are so closely tied
@@ -732,7 +848,12 @@ void __AudioUpdate(bool resetRecording) {
 			}
 		}
 
-		System_AudioPushSamples(mixBuffer, hwBlockSize, multiplier);
+		// The sound button's mute (impose's), and its sound mode. Still pushed while muted, so the
+		// output keeps its timing.
+		if (__ImposeIsMuted()) {
+			multiplier = 0.0f;
+		}
+		System_AudioPushSamples(__AudioApplySoundMode(), hwBlockSize, multiplier);
 
 #ifndef MOBILE_DEVICE
 		if (g_Config.bSaveLoadResetsAVdumping && resetRecording) {

@@ -49,6 +49,17 @@ enum class UISoundStyle {
 	FIRMWARE = 1,  // The XMB's, in our menus and in the system dialogs in games, as on a PSP.
 };
 
+// The PSP's sound modes (its tone settings), which the sound (note) button steps through.
+// Values as in sceImposeGetParam(PSP_IMPOSE_EQUALIZER_MODE).
+enum class PSPSoundMode {
+	OFF = 0,
+	HEAVY = 1,   // Strengthens bass and treble, for an intense sound.
+	POPS = 2,    // Strengthens the mid-range, for vocals.
+	JAZZ = 3,    // Strengthens bass and treble, for a balanced sound.
+	UNIQUE = 4,  // Strengthens bass, treble and the mid-range.
+	COUNT,
+};
+
 // How the HOME button's quit screen looks. The firmware look needs an installed firmware dump.
 enum class HomeScreenStyle {
 	BUILTIN = 0,  // PPSSPP's own.

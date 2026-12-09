@@ -1148,6 +1148,7 @@ static int DefaultAndroidAudioApi() {
 
 static constexpr const char *androidAudioApiNames[] = { "AAudio", "OpenSL ES" };
 static constexpr const char *audioPlaybackModes[] = { "Smooth (reduces artifacts)", "Classic (lowest latency)" };
+static constexpr const char *pspSoundModeNames[] = { "Off", "Heavy", "Pops", "Jazz", "Unique" };
 
 static constexpr ConfigSetting soundSettings[] = {
 	ConfigSetting("Enable", SETTING(g_Config, bEnableSound), true, CfgFlag::PER_GAME)
@@ -1175,6 +1176,8 @@ static constexpr ConfigSetting soundSettings[] = {
 	// Current volume settings.
 	ConfigSetting("GameVolume", SETTING(g_Config, iGameVolume), &DefaultGameVolume, CfgFlag::PER_GAME)
 		.Label(I18NCat::AUDIO, "Game volume").Range(VOLUME_OFF, VOLUMEHI_FULL).Units("%").ZeroLabel("Mute"),
+	ConfigSetting("PSPSoundMode", SETTING(g_Config, iPSPSoundMode), (int)PSPSoundMode::OFF, CfgFlag::DEFAULT)
+		.Label(I18NCat::AUDIO, "Sound mode").Choices(pspSoundModeNames),
 	ConfigSetting("ReverbRelativeVolume", SETTING(g_Config, iReverbVolume), &DefaultReverbVolume, CfgFlag::PER_GAME)
 		.Label(I18NCat::AUDIO, "Reverb volume").Range(VOLUME_OFF, 2 * VOLUMEHI_FULL).Units("%").ZeroLabel("Disabled"),
 	ConfigSetting("AltSpeedRelativeVolume", SETTING(g_Config, iAltSpeedVolume), VOLUMEHI_FULL, CfgFlag::PER_GAME)

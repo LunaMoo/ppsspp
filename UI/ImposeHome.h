@@ -25,6 +25,7 @@
 class UIContext;
 struct TouchInput;
 class ImposeArt;
+class SoundModeArt;
 
 // The PSP's HOME screen ("Do you want to quit the game?"), which impose.prx draws over a running
 // game. Owned by EmuScreen, which feeds it input and frames and draws it over the PSP display.
@@ -47,7 +48,8 @@ public:
 	// screen: where the PSP's 480x272 display is, in UI coordinates.
 	void Draw(UIContext &dc, const Bounds &screen);
 	bool IsOpen() const { return state_ != State::CLOSED; }
-	// Open, or showing the volume bar over the game after a volume key. Draw while this is true.
+	// Open, or showing the volume bar or the sound mode over the game after a volume key or the
+	// sound (note) button. Draw while this is true.
 	bool IsVisible() const;
 	// Whether there's a firmware dump to take the PSP's own art from (HomeScreenStyle::FIRMWARE).
 	static bool FirmwareArtAvailable();
@@ -63,6 +65,7 @@ private:
 	};
 
 	void Open();
+	void UpdateNoteButton(uint32_t pressed, uint32_t released, bool held);
 	bool UseFirmwareArt();
 	void Choose(bool quit);
 	void FinishQuit();
@@ -79,10 +82,20 @@ private:
 	double exitDeadline_ = -1.0;
 	// Until when the volume bar shows over the game.
 	double volumeBarUntil_ = -1.0;
+	// Until when the sound mode shows over the game, after the sound button changed it.
+	double soundModeUntil_ = -1.0;
+	// Until when the muted speaker shows over the game, after the sound button muted it.
+	double muteIconUntil_ = -1.0;
+	// When the sound button went down (-1: it's up), and whether this press has done its part
+	// (muted, or ended the mute) so letting go doesn't change the sound mode too.
+	double noteDownAt_ = -1.0;
+	bool noteHandled_ = false;
 	Action pendingAction_ = Action::NONE;
 	// Where Yes and No were last drawn, for touch.
 	Bounds yesBounds_{};
 	Bounds noBounds_{};
 	// The firmware's own artwork, when a firmware dump is installed.
 	std::unique_ptr<ImposeArt> art_;
+	// The XMB's sound mode bubbles, from impose_plugin.rco.
+	std::unique_ptr<SoundModeArt> soundArt_;
 };

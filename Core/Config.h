@@ -463,6 +463,7 @@ public:
 
 	// Newer volume settings, 0-100
 	int iGameVolume;
+	int iPSPSoundMode;  // PSPSoundMode
 	int iReverbVolume;
 	int iUIVolume;
 	int iGamePreviewVolume;  // Volume for the game preview sound in the game grid.
