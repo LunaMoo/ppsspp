@@ -934,6 +934,7 @@ ImposeHomeScreen::Action ImposeHomeScreen::Update(bool running, bool onTop) {
 		} else {
 			const int step = std::clamp(VolumeStep() + ((pressed & CTRL_VOL_UP) ? 1 : -1), 0, 30);
 			g_Config.iGameVolume = (step * VOLUMEHI_FULL + 15) / 30;
+			__ImposeHostChangedVolume();
 		}
 		soundModeUntil_ = -1.0;
 		muteIconUntil_ = -1.0;
@@ -1002,6 +1003,7 @@ void ImposeHomeScreen::UpdateNoteButton(uint32_t pressed, uint32_t released, boo
 	if ((released & CTRL_NOTE) && noteDownAt_ >= 0.0) {
 		if (!noteHandled_) {
 			g_Config.iPSPSoundMode = (std::clamp(g_Config.iPSPSoundMode, 0, (int)PSPSoundMode::COUNT - 1) + 1) % (int)PSPSoundMode::COUNT;
+			__ImposeHostChangedSoundMode();
 			INFO_LOG(Log::System, "Sound button: sound mode %d", g_Config.iPSPSoundMode);
 			volumeBarUntil_ = -1.0;
 			muteIconUntil_ = -1.0;
@@ -1018,6 +1020,11 @@ ImposeHomeScreen::Action ImposeHomeScreen::TakeAction() {
 }
 
 bool ImposeHomeScreen::IsVisible() const {
+	if (__KernelIsRunningVSH()) {
+		// The XMB's impose_plugin shows the volume, the mute and the sound mode itself, told by
+		// sceImposeChanges.
+		return IsOpen();
+	}
 	const double now = time_now_d();
 	const bool volumeBar = g_Config.iVolumeBarStyle != (int)VolumeBarStyle::OFF && now < volumeBarUntil_;
 	// The mute and the sound mode show whatever the volume bar's setting.

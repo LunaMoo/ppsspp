@@ -58,8 +58,22 @@ bool __ImposeIsMuted() {
 	return imposeMuted.load();
 }
 
+// Settings the host changed (see __ImposeHostChangedVolume), for sceImposeChanges to add to
+// imposeChanges. Kept apart since the host changes them from another thread.
+static std::atomic<u32> imposeHostChanges{ 0 };
+
 void __ImposeSetMuted(bool muted) {
-	imposeMuted.store(muted);
+	if (imposeMuted.exchange(muted) != muted) {
+		imposeHostChanges.fetch_or(0x8);  // PSP_IMPOSE_MUTE
+	}
+}
+
+void __ImposeHostChangedVolume() {
+	imposeHostChanges.fetch_or(0x1);  // PSP_IMPOSE_MAIN_VOLUME
+}
+
+void __ImposeHostChangedSoundMode() {
+	imposeHostChanges.fetch_or(0x4);  // PSP_IMPOSE_EQUALIZER_MODE
 }
 
 void __ImposeInit() {
@@ -229,7 +243,8 @@ enum : u32 {
 static int sceImposeGetParam(int param) {
 	switch ((u32)param) {
 	case PSP_IMPOSE_MAIN_VOLUME:
-		return hleLogDebug(Log::sceUtility, 30);  // Full, on a 0-30 scale.
+		// Our game volume (0-100), in the PSP's 30 steps, as the volume keys move it.
+		return hleLogDebug(Log::sceUtility, (std::clamp(g_Config.iGameVolume, 0, VOLUMEHI_FULL) * 30 + VOLUMEHI_FULL / 2) / VOLUMEHI_FULL);
 	case PSP_IMPOSE_BACKLIGHT_BRIGHTNESS:
 		return hleLogDebug(Log::sceUtility, 3);
 	case PSP_IMPOSE_AVLS:
@@ -307,7 +322,7 @@ static int sceImposeSetParam(int param, int value) {
 
 // Which settings changed since the last call - reading clears them.
 static int sceImposeChanges() {
-	const u32 changes = imposeChanges;
+	const u32 changes = imposeChanges | imposeHostChanges.exchange(0);
 	imposeChanges = 0;
 	return hleLogDebug(Log::sceUtility, changes);
 }
