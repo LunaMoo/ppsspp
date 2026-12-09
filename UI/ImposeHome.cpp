@@ -710,6 +710,15 @@ public:
 				WARN_LOG(Log::System, "%s: no sound mode image %d", path.c_str(), i);
 				return false;
 			}
+			// Premultiplied, as our UI blends: the GIMs' transparent pixels are white, which
+			// would otherwise add up to a white box around the bubble.
+			for (uint32_t &p : px) {
+				const uint32_t alpha = p >> 24;
+				const uint32_t r = (p & 0xFF) * alpha / 255;
+				const uint32_t g = ((p >> 8) & 0xFF) * alpha / 255;
+				const uint32_t b = ((p >> 16) & 0xFF) * alpha / 255;
+				p = r | (g << 8) | (b << 16) | (alpha << 24);
+			}
 			pixels_.insert(pixels_.end(), px.begin(), px.end());
 		}
 		loaded_ = true;
