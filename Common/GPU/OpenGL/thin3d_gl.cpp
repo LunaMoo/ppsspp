@@ -581,7 +581,15 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 	caps_.setMaxFrameLatencySupported = true;
 	caps_.dualSourceBlend = gl_extensions.ARB_blend_func_extended || gl_extensions.EXT_blend_func_extended;
 	caps_.anisoSupported = gl_extensions.EXT_texture_filter_anisotropic;
-	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image || gl_extensions.ARB_copy_image;
+	// Must match the functions that GLQueueRunner::PerformCopy can call in each build.
+#if !defined(USING_GLES2)
+	caps_.framebufferCopySupported = gl_extensions.ARB_copy_image || gl_extensions.NV_copy_image;
+#elif defined(__ANDROID__)
+	// CheckGLExtensions points glCopyImageSubDataOES at the NV or EXT function if needed.
+	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image;
+#else
+	caps_.framebufferCopySupported = gl_extensions.OES_copy_image;
+#endif
 	caps_.framebufferBlitSupported = gl_extensions.blitFramebuffer || gl_extensions.NV_framebuffer_blit;
 	caps_.framebufferDepthBlitSupported = caps_.framebufferBlitSupported;
 	caps_.framebufferStencilBlitSupported = caps_.framebufferBlitSupported;
