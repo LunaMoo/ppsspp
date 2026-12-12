@@ -203,6 +203,7 @@ void GLRenderManager::BindFramebufferAsRenderTarget(GLRFramebuffer *fb, GLRRende
 	step->render.depth = depth;
 	step->render.stencil = stencil;
 	step->render.numDraws = 0;
+	step->render.waitForPrevious = false;
 	step->tag = tag;
 	steps_.push_back(step);
 

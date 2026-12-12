@@ -321,6 +321,7 @@ struct GLRStep {
 			GLRRenderPassAction depth;
 			GLRRenderPassAction stencil;
 			int numDraws;  // Includes clears.
+			bool waitForPrevious;
 		} render;
 		struct {
 			GLRFramebuffer *src;

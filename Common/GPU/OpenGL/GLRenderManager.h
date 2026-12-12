@@ -851,6 +851,11 @@ public:
 		return curRenderStep_ && curRenderStep_->stepType == GLRStepType::RENDER ? curRenderStep_->render.numDraws : -1;
 	}
 
+	void WaitForPreviousPasses() {
+		_dbg_assert_(curRenderStep_ && curRenderStep_->stepType == GLRStepType::RENDER);
+		curRenderStep_->render.waitForPrevious = true;
+	}
+
 	enum { MAX_INFLIGHT_FRAMES = 3 };
 
 	void SetInflightFrames(int f) {

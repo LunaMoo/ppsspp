@@ -24,6 +24,7 @@ they can't be dropped this way.)
 | `RASTER_DEPTH_COPY_INEXACT` | GL | all ARM | Mali-G57, still on G78 (r38p0) | Silent Hill: Origins flashlight shadows |
 | `ANY_MAP_BUFFER_RANGE_SLOW` | GL | all but NVIDIA | ? | Performance; "TODO: make this more lenient" |
 | `PVR_GENMIPMAP_HEIGHT_GREATER` | GL | all IMGTEC | ? | Old commit 8974cd675e, has a TODO about newer devices |
+| `PVR_MISSING_PASS_DEPENDENCY` | GL | all IMGTEC | BXM-8-256 (build 1.15) | Dragon Ball Z: Tenkaichi Tag Team's blur covered the characters (dumps 13517, 15005 and 18561) when its palette lookup became a pass of its own. A `glFlush` doesn't help; a `glWaitSync` before or after that pass does, for about 0.1 ms a frame. Vulkan on the same phone is fine |
 | `BROKEN_NAN_IN_CONDITIONAL` | GL | all Vivante, Broadcom | ? | Also NVIDIA below GL 3.0 (bounded) |
 | `RASPBERRY_SHADER_COMP_HANG` | GL | Broadcom on ARMv7 | Raspberry Pi | Probably fine to leave |
 | `BROKEN_FLAT_IN_SHADER` | GL | Apple (iOS) | ? | Comment says M1 doesn't have it |
@@ -95,13 +96,6 @@ with 146 failures against the host (the Adreno 506 has 180, the 630 has 124). It
 z-fighting. 19 failures are its own, the large ones Monster Hunter Portable 3rd (two dumps, 350-460 blocks),
 Metal Gear Solid: Peace Walker (six dumps, about 130-150) and Fate/Extra (150). Not investigated: the 4xx is too
 old to spend time on.
-
-**PowerVR on OpenGL: Dragon Ball Z: Tenkaichi Tag Team's blur covers the characters.** The blur passes should leave
-the characters sharp, but draw over them since they look up the palette in a separate pass (`depalPass` in
-`TextureCacheCommon::ApplyTextureFramebuffer`). Seen on a Moto G54 (BXM-8-256, build 1.15) in the dumps 13517,
-15005 and 18561, always the same way. The same phone is right in Vulkan, and so are the Mali-G57, Adreno 630 and
-Adreno 615 in OpenGL. It isn't framebuffer fetch or clip distances, and neither skipping the render pass left without
-draws nor a glFlush before each pass helps. It may be our bug rather than the driver's.
 
 ## Test devices
 

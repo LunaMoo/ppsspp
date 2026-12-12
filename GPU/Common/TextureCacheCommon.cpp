@@ -2787,6 +2787,9 @@ void TextureCacheCommon::ApplyTextureFramebuffer(VirtualFramebuffer *framebuffer
 			draw_->BindTexture(0, nullptr);
 			draw_->BindTexture(1, nullptr);
 			draw_->BindFramebufferAsRenderTarget(depalFBO, { Draw::RPAction::DONT_CARE, Draw::RPAction::DONT_CARE, Draw::RPAction::DONT_CARE }, "Depal");
+			if (makeDepalPass && draw_->GetBugs().Has(Draw::Bugs::PVR_MISSING_PASS_DEPENDENCY)) {
+				draw_->WaitForPreviousPasses();
+			}
 			draw_->InvalidateFramebuffer(Draw::FB_INVALIDATION_STORE, Draw::Aspect::DEPTH_BIT | Draw::Aspect::STENCIL_BIT);
 			draw_->SetScissorRect(u1 * halves, v1, (u2 - u1) * halves, v2 - v1);
 			Draw::Viewport viewport{ 0.0f, 0.0f, (float)depalWidth, (float)framebuffer->renderHeight, 0.0f, 1.0f };
