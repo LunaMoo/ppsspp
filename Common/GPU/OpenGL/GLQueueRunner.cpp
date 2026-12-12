@@ -634,9 +634,9 @@ retry_depth:
 	}
 
 	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (status != GL_FRAMEBUFFER_COMPLETE && !fbo->z_buffer) {
+	if (status != GL_FRAMEBUFFER_COMPLETE && !fbo->z_stencil_) {
 		CHECK_GL_ERROR_IF_DEBUG();
-		// Uh oh, maybe we need a z/stencil.  Platforms sometimes, right?
+		// Uh oh, maybe we need a z/stencil.  Platforms sometimes, right? Only retry once.
 		fbo->z_stencil_ = true;
 		goto retry_depth;
 	}
