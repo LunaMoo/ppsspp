@@ -24,6 +24,7 @@ they can't be dropped this way.)
 | `RASTER_DEPTH_COPY_INEXACT` | GL | all ARM | Mali-G57, still on G78 (r38p0) | Silent Hill: Origins flashlight shadows |
 | `ANY_MAP_BUFFER_RANGE_SLOW` | GL | all but NVIDIA | ? | Performance; "TODO: make this more lenient" |
 | `PVR_GENMIPMAP_HEIGHT_GREATER` | GL | all IMGTEC | ? | Old commit 8974cd675e, has a TODO about newer devices |
+| `PVR_MISSING_PASS_DEPENDENCY` | GL | all IMGTEC | BXM-8-256 (build 1.15) | Dragon Ball Z: Tenkaichi Tag Team's blur covered the characters (dumps 13517, 15005 and 18561) when its palette lookup became a pass of its own. A `glFlush` doesn't help; a `glWaitSync` before or after that pass does, for about 0.1 ms a frame. Vulkan on the same phone is fine |
 | `BROKEN_NAN_IN_CONDITIONAL` | GL | all Vivante, Broadcom | ? | Also NVIDIA below GL 3.0 (bounded) |
 | `RASPBERRY_SHADER_COMP_HANG` | GL | Broadcom on ARMv7 | Raspberry Pi | Probably fine to leave |
 | `BROKEN_FLAT_IN_SHADER` | GL | Apple (iOS) | ? | Comment says M1 doesn't have it |

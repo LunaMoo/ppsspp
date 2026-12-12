@@ -356,6 +356,7 @@ public:
 		RASTER_DEPTH_COPY_INEXACT = 19,
 		EQUAL_DEPTH_TEST_BROKEN = 20,
 		ADRENO_SAMPLE_SHADING_BROKEN = 21,
+		PVR_MISSING_PASS_DEPENDENCY = 22,
 		MAX_BUG,
 	};
 
@@ -900,6 +901,13 @@ public:
 	// In Vulkan, this sets the LOAD_OP or the STORE_OP (depending on stage) of the current render pass instance to DONT_CARE.
 	// channels is a bitwise combination of Aspect::COLOR, DEPTH and STENCIL.
 	virtual void InvalidateFramebuffer(FBInvalidationStage stage, Aspect aspects) {}
+
+	// Draws so far in the current render pass, or -1 if the backend doesn't know. Zero means starting another
+	// pass here costs no store and reload of the current target on a tiled GPU.
+	virtual int GetCurrentPassDrawCount() const { return -1; }
+
+	// Makes the GPU finish the passes before the current one first. For Bugs::PVR_MISSING_PASS_DEPENDENCY.
+	virtual void WaitForPreviousPasses() {}
 
 	// Dynamic state
 	virtual void SetScissorRect(int left, int top, int width, int height) = 0;

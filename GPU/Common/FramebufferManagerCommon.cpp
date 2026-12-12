@@ -1017,6 +1017,7 @@ void FramebufferManagerCommon::CopyToColorFromOverlappingFramebuffers(VirtualFra
 			if (pipeline) {
 				tookActions = true;
 				dst->convertedFromSeq = -1;
+				textureCache_->InvalidateDepalPasses(dst);
 				// OK we have the pipeline, now just do the blit.
 				BlitUsingRaster(src->fbo, 0.0f, 0.0f, srcWidth, srcHeight,
 					dst->fbo, dstX1, dstY1, dstX2, dstY2, false, dst->renderScaleFactor, pipeline, pass_name);
@@ -1447,6 +1448,7 @@ void FramebufferManagerCommon::DrawPixels(VirtualFramebuffer *vfb, int dstX, int
 	textureCache_->ForgetLastTexture();
 	if (vfb && channel == RASTER_COLOR) {
 		vfb->convertedFromSeq = -1;
+		textureCache_->InvalidateDepalPasses(vfb);
 	}
 	if (vfb && vfb == currentRenderVfb_ && channel == RASTER_COLOR) {
 		currentFramebufferCopy_ = nullptr;
@@ -3188,6 +3190,7 @@ bool FramebufferManagerCommon::NotifyBlockTransferBefore(u32 dstBasePtr, int dst
 				gpuStats.perFrame.numReinterpretCopies++;
 				FlushBeforeCopy();
 				dst->convertedFromSeq = -1;
+				textureCache_->InvalidateDepalPasses(dst);
 				BlitUsingRaster(src->fbo, srcX1, srcY1, srcX2, srcY2,
 					dst->fbo, dstX1, dstY1, dstX2, dstY2, false, dst->renderScaleFactor, pipeline, pass_name);
 				RebindFramebuffer("RebindFramebuffer - Inter-buffer block transfer with mismatched formats");
@@ -4158,6 +4161,7 @@ void FramebufferManagerCommon::BlitFramebuffer(VirtualFramebuffer *dst, int dstX
 	}
 	if (channel == RASTER_COLOR) {
 		dst->convertedFromSeq = -1;
+		textureCache_->InvalidateDepalPasses(dst);
 	}
 	if (dst == currentRenderVfb_ && channel == RASTER_COLOR) {
 		currentFramebufferCopy_ = nullptr;

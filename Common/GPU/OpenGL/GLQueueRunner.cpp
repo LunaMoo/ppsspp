@@ -823,6 +823,14 @@ static void EnableDisableVertexArrays(uint32_t prevAttr, uint32_t newAttr) {
 void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last, GLQueueProfileContext &profile) {
 	CHECK_GL_ERROR_IF_DEBUG();
 
+	if (step.render.waitForPrevious && (!gl_extensions.IsGLES || gl_extensions.GLES3)) {
+		// Only the GPU waits, not this thread.
+		GLsync sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		glFlush();
+		glWaitSync(sync, 0, GL_TIMEOUT_IGNORED);
+		glDeleteSync(sync);
+	}
+
 	PerformBindFramebufferAsRenderTarget(step);
 
 	if (first) {

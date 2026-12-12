@@ -376,6 +376,14 @@ public:
 		return frameCount_;
 	}
 
+	int GetCurrentPassDrawCount() const override {
+		return renderManager_.GetCurrentPassDrawCount();
+	}
+
+	void WaitForPreviousPasses() override {
+		renderManager_.WaitForPreviousPasses();
+	}
+
 	void UpdateBuffer(Buffer *buffer, const uint8_t *data, size_t offset, size_t size, UpdateBufferFlags flags) override;
 	void UpdateTextureLevels(Texture *texture, const uint8_t **data, TextureCallback initDataCallback, int numLevels) override;
 	void UpdateTextureRegions(Texture *texture, int level, const TextureRegionUpdate *regions, int numRegions) override;
@@ -657,6 +665,9 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 		// See https://github.com/hrydgard/ppsspp/commit/8974cd675e538f4445955e3eac572a9347d84232
 		// TODO: Should this workaround be removed for newer devices/drivers?
 		bugs_.Infest(Bugs::PVR_GENMIPMAP_HEIGHT_GREATER);
+		// Dragon Ball Z: Tenkaichi Tag Team's blur covered the characters when its palette lookup was a pass of its
+		// own. A glFlush between the passes doesn't help, a fence does. Seen on BXM-8-256.
+		bugs_.Infest(Bugs::PVR_MISSING_PASS_DEPENDENCY);
 	}
 
 	if (caps_.vendor == GPUVendor::VENDOR_QUALCOMM) {
