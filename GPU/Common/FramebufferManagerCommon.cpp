@@ -663,6 +663,13 @@ VirtualFramebuffer *FramebufferManagerCommon::DoSetRenderFrameBuffer(Framebuffer
 		vfb->lastFrameNewSize = gpuStats.totals.numFlips;
 		vfb->fb_format = params.fb_format;
 		vfb->usageFlags = FB_USAGE_RENDER_COLOR;
+		for (auto it = recentlyDecimated_.begin(); it != recentlyDecimated_.end(); ++it) {
+			if (it->fb_address == vfb->fb_address && it->fb_stride == vfb->fb_stride && it->fb_format == vfb->fb_format) {
+				vfb->periodic = true;
+				recentlyDecimated_.erase(it);
+				break;
+			}
+		}
 
 		u32 colorByteSize = vfb->BufferByteSize(RASTER_COLOR);
 		if (Memory::IsVRAMAddress(params.fb_address) && params.fb_address + colorByteSize > framebufColorRangeEnd_) {
@@ -735,6 +742,7 @@ VirtualFramebuffer *FramebufferManagerCommon::DoSetRenderFrameBuffer(Framebuffer
 	UpdateEffectRenderTarget(vfb);
 
 	vfb->colorBindSeq = GetBindSeqCount();
+	vfb->convertedFromSeq = -1;
 
 	// The whole buffer, not the guessed drawing size: that sizes the viewport, and the GE draws anywhere the
 	// scissor lets it. Tokimeki Memorial 4 draws to y 271 with a viewport (so a guessed height) of 256 (#6379).
@@ -934,6 +942,10 @@ void FramebufferManagerCommon::CopyToColorFromOverlappingFramebuffers(VirtualFra
 		if (src == dst || src->colorBindSeq < dst->colorBindSeq) {
 			continue;
 		}
+		// Made from dst for a texture read, and not written since.
+		if (src->convertedFromSeq != -1 && src->convertedFromSeq == dst->colorBindSeq) {
+			continue;
+		}
 
 		if (src->fb_address == dst->fb_address && src->fb_stride == dst->fb_stride) {
 			// Another render target at the exact same location but gotta be a different format or a different stride, otherwise
@@ -1055,6 +1067,8 @@ void FramebufferManagerCommon::CopyToColorFromOverlappingFramebuffers(VirtualFra
 			
 			if (pipeline) {
 				tookActions = true;
+				dst->convertedFromSeq = -1;
+				textureCache_->InvalidateDepalPasses(dst);
 				// OK we have the pipeline, now just do the blit.
 				BlitUsingRaster(src->fbo, 0.0f, 0.0f, srcWidth, srcHeight,
 					dst->fbo, dstX1, dstY1, dstX2, dstY2, false, dst->renderScaleFactor, pipeline, pass_name);
@@ -1489,6 +1503,13 @@ void FramebufferManagerCommon::DrawPixels(VirtualFramebuffer *vfb, int dstX, int
 		return;
 	}
 	textureCache_->ForgetLastTexture();
+	if (vfb && channel == RASTER_COLOR) {
+		vfb->convertedFromSeq = -1;
+		textureCache_->InvalidateDepalPasses(vfb);
+	}
+	if (vfb && vfb == currentRenderVfb_ && channel == RASTER_COLOR) {
+		currentFramebufferCopy_ = nullptr;
+	}
 	float u0 = 0.0f, u1 = 1.0f;
 	float v0 = 0.0f, v1 = 1.0f;
 
@@ -1598,6 +1619,14 @@ void FramebufferManagerCommon::BindColorTextureScaled(Draw::Framebuffer *fbo, co
 	}
 }
 
+void FramebufferManagerCommon::NotifyTexFlush() {
+	if (PSP_CoreParameter().compat.flags().SelfTextureShareCopy) {
+		selfTextureCopyFlushed_ = true;
+	} else {
+		currentFramebufferCopy_ = nullptr;
+	}
+}
+
 bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualFramebuffer *framebuffer, int flags, int layer) {
 	if (!framebuffer->fbo || !useBufferedRendering_) {
 		draw_->BindTexture(stage, nullptr);
@@ -1656,14 +1685,20 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 			// Origins halves its light into one part of the buffer and right away scales that back up over another,
 			// without a TEXFLUSH in between. Only when the draw's UVs say where it reads: without them (Dante's
 			// Inferno's bloom, #17030) it would copy for every draw again.
+			// SelfTextureShareCopy also lets the copy outlive a TEXFLUSH. MotorStorm: Arctic Edge scales its frame down
+			// in place in 30 strips with a TEXFLUSH between each, none of which reads what the ones before it drew.
 			bool reuse = true;
 			if (PSP_CoreParameter().compat.flags().SelfTextureCopyTracksDraws) {
 				int x, y, w, h;
 				const bool knownRead = SelfTextureReadRect(framebuffer, flags, &x, &y, &w, &h);
 				const DrawnBounds readRect{ x, y, x + w, y + h };
-				reuse = !knownRead || !readRect.Intersects(drawnSinceSelfTextureCopy_);
+				reuse = knownRead ? !readRect.Intersects(gstate_c.drawnSinceSelfTextureCopy) : !selfTextureCopyFlushed_;
 			}
 			if (reuse) {
+				if (PSP_CoreParameter().compat.flags().SelfTextureShareCopy) {
+					// The next draw may read somewhere else.
+					gstate_c.Dirty(DIRTY_TEXTURE_PARAMS);
+				}
 				BindColorTextureScaled(currentFramebufferCopy_, framebuffer, stage, layer);
 				return true;
 			}
@@ -1709,8 +1744,9 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 				currentFramebufferCopyRect_ = copied;
 				currentFramebufferCopyTexKey_[0] = gstate.getTextureAddress(0);
 				currentFramebufferCopyTexKey_[1] = gstate.texsize[0] & 0xFFFF;
-				// The draws being flushed go on after the copy.
-				drawnSinceSelfTextureCopy_ = gstate_c.queuedSelfTextureDraws;
+				selfTextureCopyFlushed_ = false;
+				// The draws being flushed are added after they're drawn.
+				gstate_c.drawnSinceSelfTextureCopy.Clear();
 			}
 			if (!partial && maskRead) {
 				maskCopy_ = renderCopy;
@@ -1743,6 +1779,12 @@ bool FramebufferManagerCommon::BindFramebufferAsColorTexture(int stage, VirtualF
 void FramebufferManagerCommon::CopyFramebufferForColorTexture(VirtualFramebuffer *dst, VirtualFramebuffer *src, int flags, int layer, bool *partial, DrawnBounds *copied) {
 	int x, y, w, h;
 	*partial = false;
+	if ((flags & BINDFBCOLOR_UNCACHED) == 0 && PSP_CoreParameter().compat.flags().SelfTextureShareCopy) {
+		// Later draws can use the copy too, if it has all of the buffer.
+		flags &= ~(BINDFBCOLOR_MAY_COPY_WITH_UV & ~BINDFBCOLOR_MAY_COPY);
+		// They still have to check that it's good where they read.
+		gstate_c.Dirty(DIRTY_TEXTURE_PARAMS);
+	}
 	if (SelfTextureReadRect(src, flags, &x, &y, &w, &h)) {
 		// We'll have to reapply these next time since we cropped to UV.
 		gstate_c.Dirty(DIRTY_TEXTURE_PARAMS);
@@ -2182,6 +2224,11 @@ void FramebufferManagerCommon::DecimateFBOs() {
 
 	const bool persistentFramebuffers = PSP_CoreParameter().compat.flags().PersistentFramebuffers;
 
+	const int frame = gpuStats.totals.numFlips;
+	recentlyDecimated_.erase(std::remove_if(recentlyDecimated_.begin(), recentlyDecimated_.end(), [frame](const DecimatedFramebuffer &d) {
+		return frame - d.frame > FBO_PERIODIC_AGE;
+	}), recentlyDecimated_.end());
+
 	for (size_t i = 0; i < vfbs_.size(); ++i) {
 		VirtualFramebuffer *vfb = vfbs_[i];
 		int age = frameLastFramebufUsed_ - std::max(vfb->last_frame_render, vfb->last_frame_used);
@@ -2195,8 +2242,9 @@ void FramebufferManagerCommon::DecimateFBOs() {
 		UpdateFramebufUsage(vfb);
 
 		if (vfb != displayFramebuf_ && vfb != prevDisplayFramebuf_ && vfb != prevPrevDisplayFramebuf_) {
-			if (age > FBO_OLD_AGE && !persistentFramebuffers) {
+			if (age > (vfb->periodic ? FBO_PERIODIC_AGE : FBO_OLD_AGE) && !persistentFramebuffers) {
 				INFO_LOG(Log::FrameBuf, "Decimating FBO for %08x (%ix%i %s), age %i", vfb->fb_address, vfb->width, vfb->height, GeBufferFormatToString(vfb->fb_format), age);
+				recentlyDecimated_.push_back(DecimatedFramebuffer{ vfb->fb_address, vfb->fb_stride, vfb->fb_format, frame });
 				DestroyFramebuf(vfb);
 				vfbs_.erase(vfbs_.begin() + i--);
 			}
@@ -3282,6 +3330,8 @@ bool FramebufferManagerCommon::NotifyBlockTransferBefore(u32 dstBasePtr, int dst
 
 				gpuStats.perFrame.numReinterpretCopies++;
 				FlushBeforeCopy();
+				dst->convertedFromSeq = -1;
+				textureCache_->InvalidateDepalPasses(dst);
 				BlitUsingRaster(src->fbo, srcX1, srcY1, srcX2, srcY2,
 					dst->fbo, dstX1, dstY1, dstX2, dstY2, false, dst->renderScaleFactor, pipeline, pass_name);
 				RebindFramebuffer("RebindFramebuffer - Inter-buffer block transfer with mismatched formats");
@@ -3477,6 +3527,7 @@ void FramebufferManagerCommon::DestroyAllFBOs() {
 		DestroyFramebuf(vfb);
 	}
 	vfbs_.clear();
+	recentlyDecimated_.clear();
 
 	for (VirtualFramebuffer *vfb : bvfbs_) {
 		DestroyFramebuf(vfb);
@@ -4282,6 +4333,13 @@ void FramebufferManagerCommon::BlitFramebuffer(VirtualFramebuffer *dst, int dstX
 		// Can't do anything :(
 		return;
 	}
+	if (channel == RASTER_COLOR) {
+		dst->convertedFromSeq = -1;
+		textureCache_->InvalidateDepalPasses(dst);
+	}
+	if (dst == currentRenderVfb_ && channel == RASTER_COLOR) {
+		currentFramebufferCopy_ = nullptr;
+	}
 
 	// Perform a little bit of clipping first.
 	// Block transfer coords are unsigned so I don't think we need to clip on the left side.. Although there are
@@ -4496,13 +4554,15 @@ VirtualFramebuffer *FramebufferManagerCommon::ResolveFramebufferColorToFormat(Vi
 		// only part of the source. Silent Hill: Origins reads its 256x256 565 shadow map as CLUT32 through an
 		// 8888 buffer that was only 128x128, which cut the flashlight's shadows off below row 128.
 		const float widthFactor = (float)BufferFormatBytesPerPixel(src->fb_format) / (float)BufferFormatBytesPerPixel(newFormat);
-		const int width = (int)(src->width * widthFactor);
+		// Nothing past the stride is part of the buffer. The 565 view in MX vs. ATV Untamed is wider than its stride.
+		const int width = std::min((int)(src->width * widthFactor), (int)vfb->fb_stride);
+		const int bufferWidth = std::min((int)(src->bufferWidth * widthFactor), (int)vfb->fb_stride);
 		if (vfb->width < width || vfb->height < src->height) {
 			vfb->width = std::max((int)vfb->width, width);
 			vfb->height = std::max(vfb->height, src->height);
 			// The copy below overwrites it. Resizing makes it the render target, but the game is drawing elsewhere.
 			VirtualFramebuffer *renderVfb = currentRenderVfb_;
-			ResizeFramebufFBO(vfb, std::max((int)vfb->bufferWidth, (int)(src->bufferWidth * widthFactor)), std::max(vfb->bufferHeight, src->bufferHeight), false, true);
+			ResizeFramebufFBO(vfb, std::max((int)vfb->bufferWidth, bufferWidth), std::max(vfb->bufferHeight, src->bufferHeight), false, true);
 			currentRenderVfb_ = renderVfb;
 			gstate_c.Dirty(DIRTY_VIEWPORTSCISSOR_STATE);
 		}
@@ -4510,8 +4570,15 @@ VirtualFramebuffer *FramebufferManagerCommon::ResolveFramebufferColorToFormat(Vi
 
 	// OK, now resolve it so we can texture from it.
 	// This will do any necessary reinterprets.
+	const bool copying = src->colorBindSeq >= vfb->colorBindSeq;
 	CopyToColorFromOverlappingFramebuffers(vfb);
-	// Now we consider the resolved one the latest at the address (though really, we could make them equivalent?).
+	if (copying && IsBufferFormat16Bit(src->fb_format) != IsBufferFormat16Bit(newFormat)) {
+		// Binding src again doesn't need to convert all of it back. MX vs. ATV Untamed did that 15 times a frame.
+		// Between 16-bit formats we still do: it rounds src, which we keep at 8 bits per channel, to what the PSP
+		// would have there. Ultimate Ghosts 'n Goblins is closer to the PSP with that.
+		vfb->convertedFromSeq = src->colorBindSeq;
+	}
+	// Now we consider the resolved one the latest at the address.
 	vfb->colorBindSeq = GetBindSeqCount();
 	return vfb;
 }

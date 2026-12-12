@@ -97,6 +97,7 @@
 #include "Common/StringUtils.h"
 #include "Core/Config.h"
 #include "Core/ConfigSettings.h"
+#include "Core/ELF/ParamSFO.h"
 #include "Core/HW/StereoResampler.h"
 #include "Common/Data/Convert/ColorConv.h"
 #include "Common/File/VFS/VFS.h"
@@ -148,8 +149,8 @@
 #include "Common/File/AndroidContentURI.h"
 #include "Common/System/Request.h"
 #include "Common/Render/Text/draw_text.h"
-// On Mac, USE_SDL3_TTF is defined but the Cocoa drawer is used, and draw_text_sdl.cpp isn't built.
-#if defined(USE_SDL3_TTF) && !PPSSPP_PLATFORM(MAC) && !PPSSPP_PLATFORM(IOS)
+// On Mac and Windows, USE_SDL3_TTF can be defined but the platform's own drawer is used, and draw_text_sdl.cpp isn't built.
+#if defined(USE_SDL3_TTF) && !PPSSPP_PLATFORM(MAC) && !PPSSPP_PLATFORM(IOS) && !defined(_WIN32)
 #define HAVE_TEXT_DRAWER_SDL
 #include "Common/Render/Text/draw_text_sdl.h"
 #endif
@@ -429,6 +430,16 @@ bool TestFirmwareVersions() {
 	EXPECT_EQ_INT(SceRegCategoryVersionAfterInstall(0x20, 0x3b), 0x20);
 	EXPECT_EQ_INT(SceRegCategoryVersionAfterInstall(0x3b, 0x3b), 0x3b);
 	EXPECT_EQ_INT(SceRegCategoryVersionAfterInstall(0x3b, 0x20), 1);
+	return true;
+}
+
+bool TestHomebrewFakeID() {
+	ParamSFOData sfo;
+	EXPECT_EQ_STR(sfo.GenerateFakeID(Path("C:/PSP/GAME/SuperHaxagon")), std::string("SUPE01237"));
+	// Booted through the EBOOT.PBP, a homebrew gets its folder's ID.
+	EXPECT_EQ_STR(sfo.GenerateFakeID(Path("C:/PSP/GAME/SuperHaxagon/EBOOT.PBP")), std::string("SUPE01237"));
+	EXPECT_EQ_STR(sfo.GenerateFakeID(Path("C:/PSP/GAME/SuperHaxagon/eboot.pbp")), std::string("SUPE01237"));
+	EXPECT_EQ_STR(sfo.GenerateFakeID(Path("C:/PSP/GAME/cavestory/EBOOT.PBP")), sfo.GenerateFakeID(Path("C:/PSP/GAME/cavestory")));
 	return true;
 }
 
@@ -5317,6 +5328,7 @@ TestItem availableTests[] = {
 	TEST_ITEM(MathUtil),
 	TEST_ITEM(Parsers),
 	TEST_ITEM(FirmwareVersions),
+	TEST_ITEM(HomebrewFakeID),
 	TEST_ITEM(TruncateCpy),
 	TEST_ITEM(MemBlockInfoSaveState),
 	TEST_ITEM(MemBlockInfoRangeWrap),

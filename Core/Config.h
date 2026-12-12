@@ -752,6 +752,7 @@ public:
 	bool bEnableVR;
 	bool bEnable6DoF;
 	bool bEnableStereo;
+	bool bSwapStereoEyes;
 	bool bEnableImmersiveVR;
 	bool bForce72Hz;
 	bool bForceVR;
@@ -927,6 +928,9 @@ public:
 	// Sets every bool setting with this ini key (in any section) to value for the rest of the run, also
 	// over game-specific configs, and doesn't save it. False if there's no such setting.
 	bool ForceBoolSetting(std::string_view iniKey, bool value);
+	// Resets the touch control layouts (like the Reset button on the layout screen) for the rest of the
+	// run, also over game-specific configs, and doesn't save them.
+	void ForceDefaultTouchLayout();
 
 private:
 	void LoadStandardControllerIni();
@@ -960,6 +964,7 @@ private:
 	std::vector<std::string> appendedConfigUpdatedGames_;
 	std::vector<void *> settingsNotToSave_;
 	std::vector<std::pair<bool *, bool>> forcedBools_;
+	bool forceDefaultTouchLayout_ = false;
 
 	bool ShouldSaveSetting(const void *configSetting) const;
 };

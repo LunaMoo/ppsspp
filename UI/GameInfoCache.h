@@ -177,6 +177,7 @@ public:
 	GameRegion region = GameRegion::UNKNOWN;
 	IdentifiedFileType fileType;
 	bool hasConfig = false;
+	bool notDownloaded = false;  // An iCloud file that isn't on the device, so nothing was read from it.
 
 	// Pre read the data, create a texture the next time
 	GameInfoTex icon;
@@ -237,6 +238,8 @@ public:
 	void PurgeType(IdentifiedFileType fileType);
 	// Forgets everything about one game, so it's loaded again. Main thread only.
 	void Purge(const Path &gamePath);
+	// Drops what's known about one file, so it's read again next time it's asked for.
+	void Forget(const Path &gamePath);
 
 	// All data in GameInfo including icon.texture may be zero the first time you call this
 	// but filled in later asynchronously in the background. So keep calling this,

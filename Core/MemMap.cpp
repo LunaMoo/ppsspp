@@ -108,6 +108,20 @@ u32 DepthMirroredSlow(u32 address) {
 	const DepthLayout &layout = DEPTH_LAYOUTS[(address >> 22) & 1][g_depthTranslationIndex];
 	return (address & 0x40000000) | 0x04000000 | layout.Stored(address & 0x001FFFFF);
 }
+
+void MemcpyDepthMirrored(u32 to_address, const void *from_data, u32 len) {
+	if (!DepthMirrorsActive() || !IsDepthTexVRAMAddress(to_address)) {
+		MemcpyUnchecked(to_address, from_data, len);
+		return;
+	}
+	const u8 *from = (const u8 *)from_data;
+	for (u32 pos = 0; pos < len; ) {
+		const u32 a = to_address + pos;
+		const u32 n = std::min(32 - (a & 31), len - pos);
+		MemcpyUnchecked(DepthMirrored16(a), from + pos, n);
+		pos += n;
+	}
+}
 // Used to store the PSP model on game startup.
 u32 g_PSPModel;
 u32 g_UserPartitionSize;
@@ -293,7 +307,9 @@ bail:
 			continue;
 		if (views[j].out_ptr && *views[j].out_ptr) {
 			if (!CanIgnoreView(views[j])) {
-				g_arena.ReleaseView(0, *views[j].out_ptr, views[j].size);
+				// The Switch unmaps through the code memory the view was created from, so it
+				// needs the offset rather than 0.
+				g_arena.ReleaseView(viewPositions[j], *views[j].out_ptr, views[j].size);
 			}
 			*views[j].out_ptr = nullptr;
 		}
@@ -384,7 +400,31 @@ bool MemoryMap_Setup(MemMapSetupFlags flags) {
 	else
 #endif
 	{
-#if !PPSSPP_PLATFORM(UWP)
+#if PPSSPP_PLATFORM(SWITCH)
+		// The Switch's base search only checks the first 256 MB of the window the views span
+		// (about 3.2 GB) against other allocations, and the kernel refuses a view that reaches
+		// into its heap, alias or shadow stack regions, wherever ASLR put them. So a base can
+		// look free and still fail to map, while a different one may work.
+		constexpr int MAX_BASE_ATTEMPTS = 16;
+		for (int attempt = 0; attempt < MAX_BASE_ATTEMPTS; ++attempt) {
+			base = g_arena.Find4GBBase();
+			if (!base) {
+				g_arena.ReleaseSpace();
+				return false;
+			}
+			if (Memory_TryBase(flags)) {
+				if (attempt > 0) {
+					WARN_LOG(Log::MemMap, "Mapped the memory views at %p after %d attempts", base, attempt + 1);
+				}
+				return true;
+			}
+			// The failed attempt released its views; drop the base so the next one is elsewhere.
+			g_arena.ReleaseSpace();
+			base = nullptr;
+		}
+		ERROR_LOG(Log::MemMap, "MemoryMap_Setup: No usable memory base in %d attempts", MAX_BASE_ATTEMPTS);
+		return false;
+#elif !PPSSPP_PLATFORM(UWP)
 		base = g_arena.Find4GBBase();
 		if (!base) {
 			return false;

@@ -90,6 +90,7 @@ struct CompatFlags {
 	bool DisableFirstFrameReadback;
 	bool MpegAvcWarmUp;
 	bool BlueToAlpha;
+	bool NoBlueToAlphaWithFetch;
 	bool CenteredLines;
 	bool ZZT3SelectHack;
 	bool AllowLargeFBTextureOffsets;
@@ -137,6 +138,7 @@ struct CompatFlags {
 	bool DisableRangeCulling;
 	bool BlockTransferReadbackSmall;
 	bool SelfTextureCopyTracksDraws;
+	bool SelfTextureShareCopy;
 	bool TolerantDepthEqual;
 	bool SnapVertexXY;
 	bool TruncateBilinear;

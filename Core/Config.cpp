@@ -556,7 +556,7 @@ static constexpr ConfigSetting generalSettings[] = {
 		.Label(I18NCat::SYSTEM, "UI size adjustment (DPI)").Range(-8, 8).ZeroLabel("Off"),
 
 	ConfigSetting("VulkanDisableImplicitLayers", SETTING(g_Config, bVulkanDisableImplicitLayers), false, CfgFlag::DEFAULT)
-		.Label(I18NCat::DEVELOPER, "Prevent loading overlays"),
+		.Label(I18NCat::DEVELOPER, "Prevent loading external Vulkan layers"),
 };
 
 static bool DefaultSasThread() {
@@ -1655,6 +1655,8 @@ static constexpr ConfigSetting vrSettings[] = {
 		.Label(I18NCat::VR, "6DoF movement"),
 	ConfigSetting("VREnableStereo", SETTING(g_Config, bEnableStereo), false, CfgFlag::PER_GAME)
 		.Label(I18NCat::VR, "Stereoscopic vision (Experimental)"),
+	ConfigSetting("VRSwapStereoEyes", SETTING(g_Config, bSwapStereoEyes), false, CfgFlag::PER_GAME)
+		.Label(I18NCat::VR, "Swap left and right eyes"),
 	ConfigSetting("VRForce72Hz", SETTING(g_Config, bForce72Hz), true, CfgFlag::PER_GAME)
 		.Label(I18NCat::VR, "Force 72Hz update"),
 	ConfigSetting("VRForce", SETTING(g_Config, bForceVR), false, CfgFlag::DEFAULT)
@@ -2064,6 +2066,22 @@ bool Config::ForceBoolSetting(std::string_view iniKey, bool value) {
 	return found;
 }
 
+void Config::ForceDefaultTouchLayout() {
+	forceDefaultTouchLayout_ = true;
+	touchControlsLandscape.ResetLayout();
+	touchControlsPortrait.ResetLayout();
+	// InitPadLayout() fills in positions for the screen, which mustn't be saved either.
+	const TouchControlConfig *blocks[] = { &touchControlsLandscape, &touchControlsPortrait };
+	for (const auto &[ptr, ref] : getPtrLUT()) {
+		for (const TouchControlConfig *block : blocks) {
+			const char *start = (const char *)block;
+			if ((const char *)ptr >= start && (const char *)ptr < start + sizeof(TouchControlConfig)) {
+				DoNotSaveSetting((void *)ptr);
+			}
+		}
+	}
+}
+
 // If we're in game specific mode, we need to:
 // * Save the game-specific settings to the game-specific ini file.
 // * Then, save the NON-game-specific settings ONLY to the regular ini file!
@@ -2203,6 +2221,10 @@ bool Config::Save(const char *saveReason) {
 void Config::PostLoadCleanup() {
 	for (const auto &[setting, value] : forcedBools_) {
 		*setting = value;
+	}
+	if (forceDefaultTouchLayout_) {
+		touchControlsLandscape.ResetLayout();
+		touchControlsPortrait.ResetLayout();
 	}
 
 	// JIT_IR is the same core as JIT now that every native JIT is IR-based, and the settings no
@@ -2509,6 +2531,10 @@ bool Config::CreateGameConfig(std::string_view gameId) {
 	if (gameId.empty()) {
 		return false;
 	}
+	if (!bSaveSettings) {
+		INFO_LOG(Log::Config, "Not creating the game config for %.*s - saving is off", STR_VIEW(gameId));
+		return false;
+	}
 	bool exists;
 	Path fullIniFilePath = GetGameConfigFilePath(searchPath_, GameConfigID(gameId), &exists);
 
@@ -2522,6 +2548,10 @@ bool Config::CreateGameConfig(std::string_view gameId) {
 }
 
 bool Config::DeleteGameConfig(std::string_view gameId) {
+	if (!bSaveSettings) {
+		INFO_LOG(Log::Config, "Not deleting the game config for %.*s - saving is off", STR_VIEW(gameId));
+		return false;
+	}
 	bool exists = false;
 	Path fullIniFilePath = GetGameConfigFilePath(searchPath_, GameConfigID(gameId), &exists);
 
@@ -2543,6 +2573,11 @@ bool Config::SaveGameConfig(const std::string &gameId, std::string_view titleFor
 	if (gameId_.empty()) {
 		INFO_LOG(Log::G3D, "Switching to game-specific mode for saving config: %s", gameId.c_str());
 		gameId_ = gameId;
+	}
+
+	if (!bSaveSettings) {
+		INFO_LOG(Log::Config, "Not saving the game config for %s - saving is off", gameId.c_str());
+		return true;
 	}
 
 	bool exists;

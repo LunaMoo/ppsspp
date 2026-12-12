@@ -954,6 +954,7 @@ void NativeInit(int argc, const char *argv[], const CommandLineOptions &cmdLineO
 	UI::SetDisabledActivationCallback(&ShowWhyViewDisabled);
 
 	g_emuScreenAutomation.loadNewestState = cmdLineOptions.loadNewestState.value_or(false);
+	g_emuScreenAutomation.noRecent = cmdLineOptions.noRecent.value_or(false);
 	g_emuScreenAutomation.pauseScreenAfter = cmdLineOptions.pauseScreenAfter.value_or(-1.0);
 
 	if (!boot_filename.empty() && cmdLineOptions.stateToLoad.has_value()) {
@@ -1699,6 +1700,11 @@ bool HandleGlobalMessage(UIMessage message, const std::string &value) {
 	} else if (message == UIMessage::SOFT_KEYBOARD_HIDDEN) {
 		if (imDebugger_) {
 			imDebugger_->OnSoftKeyboardHidden();
+		}
+		return true;
+	} else if (message == UIMessage::GAME_FILE_CHANGED) {
+		if (g_gameInfoCache) {
+			g_gameInfoCache->Forget(Path(value));
 		}
 		return true;
 	} else {

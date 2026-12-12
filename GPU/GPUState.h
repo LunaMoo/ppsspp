@@ -727,6 +727,8 @@ public:
 	// Effects opacity below 100% on a draw of an effect buffer over the scene, done by changing the fixed blend colors (see GetBlendFixA).
 	bool effectOpacityActive;
 	float effectOpacity;
+	// What's been drawn over the render target since the self-texturing copy was taken, not counting queued draws.
+	DrawnBounds drawnSinceSelfTextureCopy;
 	// TolerantDepthEqual: the current draw's EQUAL depth test is done as GEQUAL, with its Z raised by
 	// tolerantDepthEqualOffset (in the viewport Z offset uniform). See DepthTestFunctionForDraw.
 	bool tolerantDepthEqual;

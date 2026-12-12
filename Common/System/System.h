@@ -192,6 +192,7 @@ enum SystemProperty {
 	SYSPROP_DISPLAY_LOGICAL_DPI,
 	SYSPROP_DISPLAY_DPI,
 	SYSPROP_DISPLAY_COUNT,
+	SYSPROP_DISPLAY_LIST,  // String vec: one line per display, with details (Android). For System Information.
 
 	// Float only:
 	SYSPROP_DISPLAY_SAFE_INSET_LEFT,
@@ -223,6 +224,7 @@ enum SystemProperty {
 
 	SYSPROP_SUPPORTS_PERMISSIONS,
 	SYSPROP_SUPPORTS_SUSTAINED_PERF_MODE,
+	SYSPROP_EXTERNAL_DISPLAY_BLOCKED,  // The device reports second displays that aren't TVs, so we never show the game on one (Android).
 	SYSPROP_SUPPORTS_OPEN_FILE_IN_EDITOR,  // See FileUtil.cpp: OpenFileInEditor
 
 	// Android-specific.
@@ -334,6 +336,7 @@ enum class UIMessage {
 	ADHOC_SERVER_LIST_CHANGED,
 	SAVESTATE_SLOT_SAVED,  // A save state save finished: written, failed or refused.
 	SOFT_KEYBOARD_HIDDEN,  // The platform closed a soft keyboard forced by System_SetSoftKeyboardForced.
+	GAME_FILE_CHANGED,  // A game file changed, like an iCloud download finishing, so what was read from it is stale. The value is its path.
 };
 
 std::string System_GetProperty(SystemProperty prop);
