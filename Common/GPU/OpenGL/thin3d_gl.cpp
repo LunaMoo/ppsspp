@@ -581,7 +581,15 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 	caps_.setMaxFrameLatencySupported = true;
 	caps_.dualSourceBlend = gl_extensions.ARB_blend_func_extended || gl_extensions.EXT_blend_func_extended;
 	caps_.anisoSupported = gl_extensions.EXT_texture_filter_anisotropic;
-	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image || gl_extensions.ARB_copy_image;
+	// Must match the functions that GLQueueRunner::PerformCopy can call in each build.
+#if !defined(USING_GLES2)
+	caps_.framebufferCopySupported = gl_extensions.ARB_copy_image || gl_extensions.NV_copy_image;
+#elif defined(__ANDROID__)
+	// CheckGLExtensions points glCopyImageSubDataOES at the NV or EXT function if needed.
+	caps_.framebufferCopySupported = gl_extensions.OES_copy_image || gl_extensions.NV_copy_image || gl_extensions.EXT_copy_image;
+#else
+	caps_.framebufferCopySupported = gl_extensions.OES_copy_image;
+#endif
 	caps_.framebufferBlitSupported = gl_extensions.blitFramebuffer || gl_extensions.NV_framebuffer_blit;
 	caps_.framebufferDepthBlitSupported = caps_.framebufferBlitSupported;
 	caps_.framebufferStencilBlitSupported = caps_.framebufferBlitSupported;
@@ -750,7 +758,7 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 			shaderLanguageDesc_.fragColor0 = "fragColor0";
 			shaderLanguageDesc_.texture = "texture";
 			shaderLanguageDesc_.texture3D = "texture";
-			shaderLanguageDesc_.glslES30 = true;  // For "flat", which GLSL 1.30 has.
+			shaderLanguageDesc_.glslES30 = true;  // GLSL 1.30 has "flat" and switch.
 			shaderLanguageDesc_.bitwiseOps = true;
 			// Only core from GLSL 3.30. Panfrost stops at GL 3.1, for example.
 			shaderLanguageDesc_.floatBitCasts = gl_extensions.ARB_shader_bit_encoding;
@@ -1299,7 +1307,9 @@ void OpenGLContext::ApplySamplers() {
 		GLenum magFilt = samp->magFilt;
 		GLenum minFilt = tex->numMips > 1 ? samp->mipMinFilt : samp->minFilt;
 		renderManager_.SetTextureSampler(i, wrapS, wrapT, magFilt, minFilt, 0.0f);
-		renderManager_.SetTextureLod(i, 0.0, (float)(tex->numMips - 1), 0.0);
+		if (caps_.samplerLodControl) {
+			renderManager_.SetTextureLod(i, 0.0, (float)(tex->numMips - 1), 0.0);
+		}
 	}
 }
 
