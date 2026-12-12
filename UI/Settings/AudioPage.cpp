@@ -63,6 +63,7 @@ void BuildAudioSettings(SettingsPage *page) {
 	page->Setting(&g_Config.bEnableSound);
 
 	page->Setting(&g_Config.iGameVolume).Enabled(&g_Config.bEnableSound);
+	page->Setting(&g_Config.iPSPSoundMode).Enabled(&g_Config.bEnableSound).Hint({ I18NCat::AUDIO, "SoundModeHint", "The PSP's tone settings. The sound (note) button also changes them, and held for a second mutes the game." });
 	page->Setting(&g_Config.iReverbVolume).Enabled(&g_Config.bEnableSound);
 	page->Setting(&g_Config.iSASVolume).Enabled(&g_Config.bEnableSound).Hint({ I18NCat::AUDIO, "SAS volume Tip", "Sound effects and sequenced music" });
 	page->Setting(&g_Config.iAtracMp3Volume).Enabled(&g_Config.bEnableSound).Hint({ I18NCat::AUDIO, "ATRAC / MP3 volume Tip", "Most music, voices and video audio" });

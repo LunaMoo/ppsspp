@@ -23,3 +23,15 @@ void Register_sceImpose();
 void Register_sceImpose_driver();
 void __ImposeInit();
 void __ImposeDoState(PointerWrap &p);
+
+// Muting with the sound (note) button, as impose does: the game's audio goes silent until the
+// button is pressed again or the volume changes. This is the host's state, like the volume, so
+// it isn't in savestates and lasts across games. Safe to call from any thread.
+bool __ImposeIsMuted();
+void __ImposeSetMuted(bool muted);
+
+// What the host changed with the volume keys and the sound button (the game volume, and the
+// sound mode, which is g_Config.iPSPSoundMode): reported through sceImposeChanges, as impose does
+// for its own buttons, so the XMB's impose_plugin can show them. Safe to call from any thread.
+void __ImposeHostChangedVolume();
+void __ImposeHostChangedSoundMode();

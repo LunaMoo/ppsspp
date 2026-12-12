@@ -27,6 +27,7 @@
 #include "Common/Input/InputState.h"
 #include "Common/Log.h"
 #include "Common/Render/DrawBuffer.h"
+#include "Common/StringUtils.h"
 #include "Common/System/System.h"
 #include "Common/TimeUtil.h"
 #include "Common/UI/Context.h"
@@ -37,14 +38,18 @@
 #include "Core/System.h"
 #include "Core/HLE/PopsBoot.h"
 #include "Core/HLE/sceCtrl.h"
+#include "Core/HLE/sceImpose.h"
 #include "Core/HLE/sceKernelModule.h"
 #include "Core/HLE/sceKernelThread.h"
 #include "Core/HLE/sceRtc.h"
 #include "Core/HLE/sceUtility.h"
+#include "Core/Util/GIMImage.h"
 #include "Core/Util/PSARUnpack.h"
+#include "Core/Util/RCOFile.h"
 #include "UI/ImposeHome.h"
 
 static const char *const IMPOSE_RSC_FILE = "kd/resource/impose.rsc";
+static const char *const IMPOSE_PLUGIN_RCO_FILE = "vsh/resource/impose_plugin.rco";
 
 static Path ImposeRSCPath() {
 	return InstalledFirmwareFile(IMPOSE_RSC_FILE);
@@ -69,10 +74,13 @@ static Path ImposeRSCPath() {
 //         The ones used here: 0 the battery (28x17, four levels stacked, full first), 2 and 3 the
 //         circle and cross button icons (16x16), 8 the line above and below the question (328x9),
 //         16 a volume step, set and unset (8x24 each), 18 the speaker (32x28, then muted and
-//         dimmed versions), 10 the digits (16x15 each, stacked), 12 "/" and
+//         dimmed versions; the muted one shows while the sound button has muted the sound), 10 the digits (16x15 each, stacked), 12 "/" and
 //         ":" (12x15 each), 14 "AM" and "PM" (32x16 each). 11, 13 and 15 are the same shifted by
 //         a pixel, since impose.prx copies 32 bits at a time and needs them for odd x. The rest are
-//         for impose's other overlays (volume, brightness, mute, hold).
+//         for impose's other overlays: 1 the battery crossed out (28x25), 4 the HOLD key (24x12),
+//         6 the brightness sun (16x17), with 5 and 7 shifted as above, 9 video output (84x32), 17
+//         "AVLS" (52x24), 19 six small icons (40x30 together); 20 is empty. None is for the sound
+//         modes: impose shows nothing for them in a game, where a PSP keeps the tone at OFF.
 //
 // The status bar at the top, the lines and the volume bar aren't placed by impose.rsc: impose.prx
 // draws them with these images, at the positions DrawStatusBar and DrawFrame use (read from
@@ -103,10 +111,12 @@ public:
 		VOLUME_SET,
 		VOLUME_UNSET,
 		SPEAKER,
+		SPEAKER_MUTED,
 		// The volume bar's sprites with their background cut out, for drawing straight over a game.
 		VOLUME_SET_CLEAR,
 		VOLUME_UNSET_CLEAR,
 		SPEAKER_CLEAR,
+		SPEAKER_MUTED_CLEAR,
 		COUNT,
 	};
 
@@ -126,13 +136,15 @@ public:
 
 	// The date and time at the top right, as impose.prx draws them, with the battery to their
 	// right (batteryPercent < 0: none, as on a PSP running off the adapter with its battery out). dayFirst is the DD/MM/YYYY date format, twelveHour the 12-hour clock.
-	void DrawStatusBar(UIContext &dc, const Bounds &screen, int month, int day, int hour, int minute, bool dayFirst, bool twelveHour, int batteryPercent, uint32_t color);
+	// muted: the sound button's mute, shown left of the clock as the XMB's status bar does.
+	void DrawStatusBar(UIContext &dc, const Bounds &screen, int month, int day, int hour, int minute, bool dayFirst, bool twelveHour, int batteryPercent, uint32_t color, bool muted);
 	// The lines above and below the question, and the volume bar (volume 0-30) when volume >= 0.
 	// spread: how far apart the lines are, from 0 (both in the middle) to 1 (in place).
-	void DrawFrame(UIContext &dc, const Bounds &screen, int volume, float spread, uint32_t color);
+	void DrawFrame(UIContext &dc, const Bounds &screen, int volume, float spread, uint32_t color, bool muted);
 	// Just the volume bar (volume 0-30), which impose also shows over a game when the volume keys
-	// are pressed. clear: without the background the firmware's sprites have.
-	void DrawVolumeBar(UIContext &dc, const Bounds &screen, int volume, uint32_t color = 0xFFFFFFFF, bool clear = false);
+	// are pressed. clear: without the background the firmware's sprites have. muted: the sound
+	// button's mute, shown as the muted speaker.
+	void DrawVolumeBar(UIContext &dc, const Bounds &screen, int volume, uint32_t color = 0xFFFFFFFF, bool clear = false, bool muted = false);
 	// The same text, for drawing it without the firmware's glyphs: "12/31 9:05" or "31/12 9:05 PM".
 	static std::string ClockText(int month, int day, int hour, int minute, bool dayFirst, bool twelveHour);
 	// Which battery level impose.prx shows for a charge (0 full .. 3 empty).
@@ -189,6 +201,9 @@ constexpr int ICON_SIZE = 16;
 // The lines' tops once in place are 96 and 175.
 constexpr float LINES_MIDDLE = 135.5f;
 constexpr float LINES_HALF_GAP = 39.5f;
+// The muted speaker in the status bar: the 32x28 one, shrunk to the clock's height.
+constexpr int STATUS_MUTE_W = 17;
+constexpr int STATUS_MUTE_H = 15;
 
 uint32_t ABGR1555ToRGBA(uint16_t c) {
 	uint32_t r = ((c >> 0) & 31) * 255 / 31;
@@ -360,8 +375,8 @@ bool ImposeArt::Parse(const std::vector<uint8_t> &file, int pspLanguage) {
 		}
 		const uint32_t offset = tableEntry(NUM_PALETTES + numLanguages + img.index);
 		const uint32_t frameBytes = (uint32_t)(img.w * img.h * 2);
-		// The speaker has more frames than we use (only the first).
-		const int frames = img.first == Item::SPEAKER ? 1 : img.frames;
+		// The speaker has more frames than we use (the normal and the muted one, not the dimmed).
+		const int frames = img.first == Item::SPEAKER ? 2 : img.frames;
 		if (!r.ok || r.U32(offset) != frameBytes * img.frames || !r.Has(offset + 4, frameBytes * img.frames)) {
 			return false;
 		}
@@ -386,6 +401,7 @@ bool ImposeArt::Parse(const std::vector<uint8_t> &file, int pspLanguage) {
 		{ Item::VOLUME_SET, Item::VOLUME_SET_CLEAR },
 		{ Item::VOLUME_UNSET, Item::VOLUME_UNSET_CLEAR },
 		{ Item::SPEAKER, Item::SPEAKER_CLEAR },
+		{ Item::SPEAKER_MUTED, Item::SPEAKER_MUTED_CLEAR },
 	};
 	for (const auto &copy : clearCopies) {
 		Decoded &d = decoded[(int)copy[1]];
@@ -565,7 +581,7 @@ std::string ImposeArt::ClockText(int month, int day, int hour, int minute, bool 
 	return text;
 }
 
-void ImposeArt::DrawStatusBar(UIContext &dc, const Bounds &screen, int month, int day, int hour, int minute, bool dayFirst, bool twelveHour, int batteryPercent, uint32_t color) {
+void ImposeArt::DrawStatusBar(UIContext &dc, const Bounds &screen, int month, int day, int hour, int minute, bool dayFirst, bool twelveHour, int batteryPercent, uint32_t color, bool muted) {
 	const float sx = screen.w / PSP_W;
 	const float sy = screen.h / PSP_H;
 	auto at = [&](Item item, int x, int y) {
@@ -588,6 +604,10 @@ void ImposeArt::DrawStatusBar(UIContext &dc, const Bounds &screen, int month, in
 		width += GlyphAdvance(g);
 	}
 	int x = right - width;
+	if (muted) {
+		// The muted speaker, at the clock's height, a few pixels left of it.
+		Draw(dc, Item::SPEAKER_MUTED, Bounds(screen.x + (x - STATUS_MUTE_W - 4) * sx, screen.y + y * sy, STATUS_MUTE_W * sx, STATUS_MUTE_H * sy), color);
+	}
 	for (const StatusGlyph &g : glyphs) {
 		switch (g.glyph) {
 		case Glyph::DIGIT: at((Item)((int)Item::DIGIT_0 + g.digit), x, y); break;
@@ -601,7 +621,7 @@ void ImposeArt::DrawStatusBar(UIContext &dc, const Bounds &screen, int month, in
 	}
 }
 
-void ImposeArt::DrawFrame(UIContext &dc, const Bounds &screen, int volume, float spread, uint32_t color) {
+void ImposeArt::DrawFrame(UIContext &dc, const Bounds &screen, int volume, float spread, uint32_t color, bool muted) {
 	const float sx = screen.w / PSP_W;
 	const float sy = screen.h / PSP_H;
 	auto at = [&](Item item, float x, float y) {
@@ -613,18 +633,19 @@ void ImposeArt::DrawFrame(UIContext &dc, const Bounds &screen, int volume, float
 	at(Item::LINE, 80, LINES_MIDDLE - half);
 	at(Item::LINE, 80, LINES_MIDDLE + half);
 	if (volume >= 0) {
-		DrawVolumeBar(dc, screen, volume, color);
+		DrawVolumeBar(dc, screen, volume, color, false, muted);
 	}
 }
 
-void ImposeArt::DrawVolumeBar(UIContext &dc, const Bounds &screen, int volume, uint32_t color, bool clear) {
+void ImposeArt::DrawVolumeBar(UIContext &dc, const Bounds &screen, int volume, uint32_t color, bool clear, bool muted) {
 	const float sx = screen.w / PSP_W;
 	const float sy = screen.h / PSP_H;
 	auto at = [&](Item item, int x, int y) {
 		const Sprite &s = sprites_[(int)item];
 		Draw(dc, item, Bounds(screen.x + x * sx, screen.y + y * sy, s.w * sx, s.h * sy), color);
 	};
-	at(clear ? Item::SPEAKER_CLEAR : Item::SPEAKER, 28, 223);
+	const Item speaker = muted ? (clear ? Item::SPEAKER_MUTED_CLEAR : Item::SPEAKER_MUTED) : (clear ? Item::SPEAKER_CLEAR : Item::SPEAKER);
+	at(speaker, 28, 223);
 	for (int i = 0; i < 30; i++) {
 		if (i < volume) {
 			at(clear ? Item::VOLUME_SET_CLEAR : Item::VOLUME_SET, 62 + 12 * i, 223);
@@ -641,12 +662,12 @@ static uint32_t WithAlpha(uint32_t color, float alpha) {
 
 // The volume bar without the firmware's art: the speaker, then a bar per step set and a dot per
 // step not, where impose puts them.
-static void DrawPlainVolumeBar(UIContext &dc, const Bounds &screen, int volume, float alpha = 1.0f) {
+static void DrawPlainVolumeBar(UIContext &dc, const Bounds &screen, int volume, bool muted, float alpha = 1.0f) {
 	const float sx = screen.w / 480.0f;
 	const float sy = screen.h / 272.0f;
 	auto PSPRect = [&](float x, float y, float w, float h) { return Bounds(screen.x + x * sx, screen.y + y * sy, w * sx, h * sy); };
 	const Bounds speaker = PSPRect(28, 223, 32, 28);
-	dc.Draw()->DrawImage(ImageID(volume > 0 ? "I_SPEAKER" : "I_SPEAKER_OFF"), speaker.centerX(), speaker.y + 12.0f * sy, 22.0f * sy / 32.0f, WithAlpha(0xFFFFFFFF, alpha), ALIGN_CENTER);
+	dc.Draw()->DrawImage(ImageID(volume > 0 && !muted ? "I_SPEAKER" : "I_SPEAKER_OFF"), speaker.centerX(), speaker.y + 12.0f * sy, 22.0f * sy / 32.0f, WithAlpha(0xFFFFFFFF, alpha), ALIGN_CENTER);
 	for (int i = 0; i < 30; i++) {
 		if (i < volume) {
 			dc.FillRect(UI::Drawable(WithAlpha(0xFFFFFFFF, alpha)), PSPRect(64.5f + 12 * i, 228, 3, 14));
@@ -655,6 +676,106 @@ static void DrawPlainVolumeBar(UIContext &dc, const Bounds &screen, int volume, 
 		}
 	}
 }
+
+// The sound mode's bubble ("♪ JAZZ"), which the XMB's impose_plugin.rco shows when the sound
+// button changes the mode: one prerendered 98x40 image per mode, tex_se_0 (OFF) to tex_se_4
+// (UNIQUE), in its sound_icon plane, which sits at the middle of the screen. (impose.rsc, which
+// impose.prx draws with over games, has nothing for it: a PSP keeps the tone at OFF in games.)
+class SoundModeArt {
+public:
+	~SoundModeArt() { DeviceLost(); }
+
+	// From the installed firmware, on the first call. False without one.
+	bool Load() {
+		if (tried_) {
+			return loaded_;
+		}
+		tried_ = true;
+		const Path path = InstalledFirmwareFile(IMPOSE_PLUGIN_RCO_FILE);
+		std::string contents;
+		if (path.empty() || !File::ReadBinaryFileToString(path, &contents)) {
+			return false;
+		}
+		RCOFile rco;
+		if (!rco.Load(std::vector<uint8_t>(contents.begin(), contents.end()))) {
+			WARN_LOG(Log::System, "Couldn't read %s", path.c_str());
+			return false;
+		}
+		pixels_.clear();
+		for (int i = 0; i < MODES; i++) {
+			const std::vector<uint8_t> gim = rco.ImageData(StringFromFormat("tex_se_%d", i));
+			int w = 0, h = 0;
+			std::vector<uint32_t> px;
+			if (gim.empty() || !DecodeGIM(gim.data(), gim.size(), &w, &h, &px) || w != W || h != H) {
+				WARN_LOG(Log::System, "%s: no sound mode image %d", path.c_str(), i);
+				return false;
+			}
+			// Premultiplied, as our UI blends: the GIMs' transparent pixels are white, which
+			// would otherwise add up to a white box around the bubble.
+			for (uint32_t &p : px) {
+				const uint32_t alpha = p >> 24;
+				const uint32_t r = (p & 0xFF) * alpha / 255;
+				const uint32_t g = ((p >> 8) & 0xFF) * alpha / 255;
+				const uint32_t b = ((p >> 16) & 0xFF) * alpha / 255;
+				p = r | (g << 8) | (b << 16) | (alpha << 24);
+			}
+			pixels_.insert(pixels_.end(), px.begin(), px.end());
+		}
+		loaded_ = true;
+		return true;
+	}
+
+	void DeviceLost() {
+		if (texture_) {
+			texture_->Release();
+			texture_ = nullptr;
+		}
+	}
+
+	// Mode 0-4, centred on the PSP screen as sound_icon is.
+	void Draw(UIContext &dc, int mode, const Bounds &screen) {
+		if (!loaded_ || mode < 0 || mode >= MODES) {
+			return;
+		}
+		if (!texture_) {
+			// The five stacked, each a pixel apart isn't needed: they're drawn 1:1 or bigger, and
+			// their edges are transparent.
+			Draw::TextureDesc desc{};
+			desc.type = Draw::TextureType::LINEAR2D;
+			desc.format = Draw::DataFormat::R8G8B8A8_UNORM;
+			desc.width = W;
+			desc.height = H * MODES;
+			desc.depth = 1;
+			desc.mipLevels = 1;
+			desc.generateMips = false;
+			desc.tag = "impose_sound_mode";
+			desc.initData.push_back((const uint8_t *)pixels_.data());
+			texture_ = dc.GetDrawContext()->CreateTexture(desc);
+			if (!texture_) {
+				return;
+			}
+		}
+		dc.Flush();
+		dc.GetDrawContext()->BindTexture(0, texture_);
+		dc.Draw()->DrawTexRect(Bounds(screen.x + X * screen.w / 480.0f, screen.y + Y * screen.h / 272.0f, W * screen.w / 480.0f, H * screen.h / 272.0f),
+			0.0f, (float)mode / MODES, 1.0f, (float)(mode + 1) / MODES, 0xFFFFFFFF);
+		dc.Flush();
+		dc.RebindTexture();
+	}
+
+	static constexpr int MODES = 5;
+	static constexpr int W = 98;
+	static constexpr int H = 40;
+	// sound_icon's place: paf centres it on the screen.
+	static constexpr int X = (480 - W) / 2;
+	static constexpr int Y = (272 - H) / 2;
+
+private:
+	bool tried_ = false;
+	bool loaded_ = false;
+	std::vector<uint32_t> pixels_;
+	Draw::Texture *texture_ = nullptr;
+};
 
 // The HOME button's quit screen. On a PSP, impose draws it over a running game: the game keeps
 // going but stops getting input, and Yes runs the game's exit callback (or just ends it) and goes
@@ -677,6 +798,8 @@ static uint32_t ConfirmButton() {
 
 // How long impose shows the volume bar over a game after a volume key.
 static constexpr double VOLUME_BAR_SECONDS = 2.0;
+// How long the sound (note) button is held to mute, as on a PSP ("more than one second").
+static constexpr double NOTE_HOLD_TO_MUTE_SECONDS = 1.0;
 
 // impose.prx's animations, timed from a video of a PSP (at 30 frames a second). Opening, the
 // screen fades in over the game in OPEN_TIME while the lines move apart from the middle, and the
@@ -780,6 +903,9 @@ ImposeHomeScreen::Action ImposeHomeScreen::Update(bool running, bool onTop) {
 		}
 		lastButtons_ = 0;
 		volumeBarUntil_ = -1.0;
+		soundModeUntil_ = -1.0;
+		muteIconUntil_ = -1.0;
+		noteDownAt_ = -1.0;
 		if (!PSP_IsInited()) {
 			exitDeadline_ = -1.0;
 		}
@@ -796,6 +922,7 @@ ImposeHomeScreen::Action ImposeHomeScreen::Update(bool running, bool onTop) {
 
 	const uint32_t buttons = __CtrlPeekButtons();
 	const uint32_t pressed = buttons & ~lastButtons_;
+	const uint32_t released = lastButtons_ & ~buttons;
 	lastButtons_ = buttons;
 
 	if (state_ == State::CLOSING && time_now_d() - stateTime_ >= OPEN_TIME) {
@@ -810,9 +937,21 @@ ImposeHomeScreen::Action ImposeHomeScreen::Update(bool running, bool onTop) {
 	// The volume keys move the volume a step, which is our game volume. In a game impose shows the
 	// volume bar for a moment; on the quit screen, it's always there.
 	if ((pressed & (CTRL_VOL_UP | CTRL_VOL_DOWN)) && state_ != State::QUITTING) {
-		const int step = std::clamp(VolumeStep() + ((pressed & CTRL_VOL_UP) ? 1 : -1), 0, 30);
-		g_Config.iGameVolume = (step * VOLUMEHI_FULL + 15) / 30;
+		if (__ImposeIsMuted()) {
+			// As on a PSP, a volume key ends the sound button's mute (and leaves the volume).
+			__ImposeSetMuted(false);
+		} else {
+			const int step = std::clamp(VolumeStep() + ((pressed & CTRL_VOL_UP) ? 1 : -1), 0, 30);
+			g_Config.iGameVolume = (step * VOLUMEHI_FULL + 15) / 30;
+			__ImposeHostChangedVolume();
+		}
+		soundModeUntil_ = -1.0;
+		muteIconUntil_ = -1.0;
 		volumeBarUntil_ = time_now_d() + VOLUME_BAR_SECONDS;
+	}
+
+	if (state_ != State::QUITTING) {
+		UpdateNoteButton(pressed, released, (buttons & CTRL_NOTE) != 0);
 	}
 
 	switch (state_) {
@@ -846,6 +985,43 @@ ImposeHomeScreen::Action ImposeHomeScreen::Update(bool running, bool onTop) {
 	return TakeAction();
 }
 
+// The sound (note) button, as on a PSP: pressed and let go, it steps to the next sound mode;
+// held for a second, it mutes the game. While muted, pressing it again ends the mute.
+void ImposeHomeScreen::UpdateNoteButton(uint32_t pressed, uint32_t released, bool held) {
+	const double now = time_now_d();
+	if (pressed & CTRL_NOTE) {
+		noteDownAt_ = now;
+		noteHandled_ = false;
+		if (__ImposeIsMuted()) {
+			// Ending the mute shows the volume it's back at.
+			__ImposeSetMuted(false);
+			noteHandled_ = true;
+			soundModeUntil_ = -1.0;
+			muteIconUntil_ = -1.0;
+			volumeBarUntil_ = now + VOLUME_BAR_SECONDS;
+		}
+	}
+	if (held && noteDownAt_ >= 0.0 && !noteHandled_ && now - noteDownAt_ >= NOTE_HOLD_TO_MUTE_SECONDS) {
+		INFO_LOG(Log::System, "Sound button held: muting");
+		__ImposeSetMuted(true);
+		noteHandled_ = true;
+		soundModeUntil_ = -1.0;
+		volumeBarUntil_ = -1.0;
+		muteIconUntil_ = now + VOLUME_BAR_SECONDS;
+	}
+	if ((released & CTRL_NOTE) && noteDownAt_ >= 0.0) {
+		if (!noteHandled_) {
+			g_Config.iPSPSoundMode = (std::clamp(g_Config.iPSPSoundMode, 0, (int)PSPSoundMode::COUNT - 1) + 1) % (int)PSPSoundMode::COUNT;
+			__ImposeHostChangedSoundMode();
+			INFO_LOG(Log::System, "Sound button: sound mode %d", g_Config.iPSPSoundMode);
+			volumeBarUntil_ = -1.0;
+			muteIconUntil_ = -1.0;
+			soundModeUntil_ = now + VOLUME_BAR_SECONDS;
+		}
+		noteDownAt_ = -1.0;
+	}
+}
+
 ImposeHomeScreen::Action ImposeHomeScreen::TakeAction() {
 	Action action = pendingAction_;
 	pendingAction_ = Action::NONE;
@@ -853,7 +1029,15 @@ ImposeHomeScreen::Action ImposeHomeScreen::TakeAction() {
 }
 
 bool ImposeHomeScreen::IsVisible() const {
-	return IsOpen() || (g_Config.iVolumeBarStyle != (int)VolumeBarStyle::OFF && time_now_d() < volumeBarUntil_);
+	if (__KernelIsRunningVSH()) {
+		// The XMB's impose_plugin shows the volume, the mute and the sound mode itself, told by
+		// sceImposeChanges.
+		return IsOpen();
+	}
+	const double now = time_now_d();
+	const bool volumeBar = g_Config.iVolumeBarStyle != (int)VolumeBarStyle::OFF && now < volumeBarUntil_;
+	// The mute and the sound mode show whatever the volume bar's setting.
+	return IsOpen() || volumeBar || now < soundModeUntil_ || now < muteIconUntil_;
 }
 
 bool ImposeHomeScreen::UseFirmwareArt() {
@@ -876,14 +1060,56 @@ void ImposeHomeScreen::Draw(UIContext &dc, const Bounds &screen) {
 		const float sy = screen.h / 272.0f;
 		dc.Flush();
 		dc.RebindTexture();
+		const bool firmwareArt = UseFirmwareArt();
+		if (time_now_d() < soundModeUntil_) {
+			const int mode = std::clamp(g_Config.iPSPSoundMode, 0, (int)PSPSoundMode::COUNT - 1);
+			if (firmwareArt && !soundArt_) {
+				soundArt_ = std::make_unique<SoundModeArt>();
+			}
+			if (firmwareArt && soundArt_->Load()) {
+				soundArt_->Draw(dc, mode, screen);
+			} else {
+				// Without the firmware: a plain bubble in the same place, with the mode's name.
+				static const char *const modeNames[] = { "OFF", "HEAVY", "POPS", "JAZZ", "UNIQUE" };
+				static_assert(ARRAY_SIZE(modeNames) == (int)PSPSoundMode::COUNT, "a name for each sound mode");
+				const Bounds bubble(screen.x + SoundModeArt::X * sx, screen.y + SoundModeArt::Y * sy, SoundModeArt::W * sx, SoundModeArt::H * sy);
+				dc.FillRect(UI::Drawable(0xF0F0F0F0), Bounds(bubble.x + 4 * sx, bubble.y + 6 * sy, bubble.w - 8 * sx, bubble.h - 12 * sy));
+				const UI::Theme &theme = dc.GetTheme();
+				float w, h;
+				dc.MeasureText(theme.uiFont, 1.0f, 1.0f, modeNames[mode], &w, &h);
+				const float scale = h > 0.0f ? 16.0f * sy / h : 1.0f;
+				dc.SetFontScale(scale, scale);
+				dc.DrawText(theme.uiFont, modeNames[mode], bubble.centerX(), bubble.centerY(), 0xFF404040, ALIGN_CENTER);
+				dc.SetFontScale(1.0f, 1.0f);
+			}
+			dc.Flush();
+			return;
+		}
+		if (time_now_d() < muteIconUntil_) {
+			// Muting shows just the muted speaker, where the volume bar's speaker goes, with no bar
+			// (as the XMB does). It follows the volume bar's style, without the background or on
+			// it, except that it shows even when the volume bar is off.
+			const Bounds speaker(screen.x + 28 * sx, screen.y + 223 * sy, 32 * sx, 28 * sy);
+			if (firmwareArt) {
+				const bool onBackground = g_Config.iVolumeBarStyle == (int)VolumeBarStyle::HOME_SCREEN;
+				art_->Draw(dc, onBackground ? Item::SPEAKER_MUTED : Item::SPEAKER_MUTED_CLEAR, speaker);
+			} else {
+				if (g_Config.iVolumeBarStyle == (int)VolumeBarStyle::HOME_SCREEN) {
+					dc.FillRect(UI::Drawable(ImposeArt::BACKGROUND), speaker);
+				}
+				dc.Draw()->DrawImage(ImageID("I_SPEAKER_OFF"), speaker.centerX(), speaker.y + 12.0f * sy, 22.0f * sy / 32.0f, 0xFFFFFFFF, ALIGN_CENTER);
+			}
+			dc.Flush();
+			return;
+		}
 		const bool clear = g_Config.iVolumeBarStyle == (int)VolumeBarStyle::NO_BACKGROUND;
 		if (!clear) {
 			dc.FillRect(UI::Drawable(ImposeArt::BACKGROUND), Bounds(screen.x + 24 * sx, screen.y + 221 * sy, 400 * sx, 30 * sy));
 		}
-		if (UseFirmwareArt()) {
-			art_->DrawVolumeBar(dc, screen, VolumeStep(), 0xFFFFFFFF, clear);
+		if (firmwareArt) {
+			art_->DrawVolumeBar(dc, screen, VolumeStep(), 0xFFFFFFFF, clear, __ImposeIsMuted());
 		} else {
-			DrawPlainVolumeBar(dc, screen, VolumeStep());
+			DrawPlainVolumeBar(dc, screen, VolumeStep(), __ImposeIsMuted());
 		}
 		dc.Flush();
 		return;
@@ -955,12 +1181,12 @@ void ImposeHomeScreen::Draw(UIContext &dc, const Bounds &screen) {
 	if (UseFirmwareArt()) {
 		ImposeArt &art = *art_;
 		if (haveTime && contents > 0.0f) {
-			art.DrawStatusBar(dc, screen, nowPSP.month, nowPSP.day, nowPSP.hour, nowPSP.minute, dayFirst, twelveHour, batteryPercent, contentColor);
+			art.DrawStatusBar(dc, screen, nowPSP.month, nowPSP.day, nowPSP.hour, nowPSP.minute, dayFirst, twelveHour, batteryPercent, contentColor, __ImposeIsMuted());
 		}
 		yesBounds_ = art.ItemBounds(Item::YES, screen);
 		noBounds_ = art.ItemBounds(Item::NO, screen);
 		if (contents > 0.0f) {
-			art.DrawFrame(dc, screen, volume, spread, contentColor);
+			art.DrawFrame(dc, screen, volume, spread, contentColor, __ImposeIsMuted());
 		}
 		if (question) {
 			const Item highlighted = blink == Blink::ON ? Item::YES_SELECTED : (blink == Blink::DIM ? Item::YES_DIM : Item::YES);
@@ -1018,6 +1244,11 @@ void ImposeHomeScreen::Draw(UIContext &dc, const Bounds &screen) {
 			const float scale = h > 0.0f ? 15.0f * sy / h : 1.0f;
 			dc.SetFontScale(scale, scale);
 			dc.DrawText(theme.uiFont, clock, screen.x + (clockRight - 6.0f) * sx, screen.y + 12.5f * sy, faded(0xFFFFFFFF), ALIGN_RIGHT | ALIGN_VCENTER);
+			if (__ImposeIsMuted()) {
+				// The muted speaker left of the clock, as on the XMB's status bar.
+				const float clockLeft = screen.x + (clockRight - 6.0f) * sx - w * scale;
+				dc.Draw()->DrawImage(ImageID("I_SPEAKER_OFF"), clockLeft - 14.0f * sx, screen.y + 12.5f * sy, 15.0f * sy / 32.0f, faded(0xFFFFFFFF), ALIGN_CENTER);
+			}
 		}
 
 		// The lines above and below the question, moving apart as the screen opens.
@@ -1025,7 +1256,7 @@ void ImposeHomeScreen::Draw(UIContext &dc, const Bounds &screen) {
 		dc.FillRect(UI::Drawable(faded(0xFF9C9C9C)), PSPRect(80, LINES_MIDDLE + 3.0f - half, 328, 1.5f));
 		dc.FillRect(UI::Drawable(faded(0xFF9C9C9C)), PSPRect(80, LINES_MIDDLE + 3.0f + half, 328, 1.5f));
 
-		DrawPlainVolumeBar(dc, screen, volume, contents);
+		DrawPlainVolumeBar(dc, screen, volume, __ImposeIsMuted(), contents);
 	}
 
 	yesBounds_ = PSPRect(190, 146, 32, 18);
@@ -1070,5 +1301,8 @@ bool ImposeHomeScreen::FirmwareArtAvailable() {
 void ImposeHomeScreen::DeviceLost() {
 	if (art_) {
 		art_->DeviceLost();
+	}
+	if (soundArt_) {
+		soundArt_->DeviceLost();
 	}
 }
