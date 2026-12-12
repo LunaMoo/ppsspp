@@ -2651,13 +2651,9 @@ void TextureCacheCommon::ApplyTextureFramebuffer(VirtualFramebuffer *framebuffer
 		}
 	}
 
-	switch (draw_->GetShaderLanguageDesc().shaderLanguage) {
-	case ShaderLanguage::GLSL_1xx:
-		// Force off for now, in case <= GLSL 1.20 or GLES 2, which don't support switch-case.
+	if (!draw_->GetShaderLanguageDesc().glslES30) {
+		// GLSL 1.20 and GLES 2 don't support switch-case, even with EXT_gpu_shader4 for the integer math.
 		useShaderDepal = false;
-		break;
-	default:
-		break;
 	}
 
 	const GEPaletteFormat clutFormat = gstate.getClutPaletteFormat();

@@ -584,6 +584,23 @@ bool TestGL31Shaders() {
 	}
 	EXPECT_TRUE(compiled[0] > 0);
 	EXPECT_TRUE(compiled[1] > 0);
+
+	DepalConfig config{};
+	config.clutFormat = GE_CMODE_16BIT_ABGR4444;
+	config.shift = 8;
+	config.startPos = 64;
+	config.mask = 0xFF;
+	config.bufferFormat = GE_FORMAT_8888;
+	config.textureFormat = GE_TFMT_CLUT32;
+	ShaderWriter writer(buffer.data(), desc, ShaderStage::Fragment);
+	GenerateDepalFs(writer, config);
+	// Should be the integer version.
+	EXPECT_TRUE(strstr(buffer.data(), "int index") != nullptr);
+	std::string errorMessage;
+	if (!TestCompileShader(buffer.data(), ShaderLanguage::GLSL_1xx, ShaderStage::Fragment, &errorMessage)) {
+		printf("Error compiling GL 3.1 depal shader:\n\n%s\n\nERROR: %s\n\n", LineNumberString(buffer.data()).c_str(), errorMessage.c_str());
+		return false;
+	}
 	return true;
 }
 
