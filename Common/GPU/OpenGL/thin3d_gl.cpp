@@ -715,6 +715,7 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 			shaderLanguageDesc_.texture3D = "texture";
 			shaderLanguageDesc_.glslES30 = true;
 			shaderLanguageDesc_.bitwiseOps = true;
+			shaderLanguageDesc_.floatBitCasts = true;
 			shaderLanguageDesc_.texelFetch = "texelFetch";
 			shaderLanguageDesc_.varying_vs = "out";
 			shaderLanguageDesc_.varying_fs = "in";
@@ -739,6 +740,7 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 			shaderLanguageDesc_.texture3D = "texture";
 			shaderLanguageDesc_.glslES30 = true;
 			shaderLanguageDesc_.bitwiseOps = true;
+			shaderLanguageDesc_.floatBitCasts = true;
 			shaderLanguageDesc_.texelFetch = "texelFetch";
 			shaderLanguageDesc_.varying_vs = "out";
 			shaderLanguageDesc_.varying_fs = "in";
@@ -748,7 +750,10 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 			shaderLanguageDesc_.fragColor0 = "fragColor0";
 			shaderLanguageDesc_.texture = "texture";
 			shaderLanguageDesc_.texture3D = "texture";
+			shaderLanguageDesc_.glslES30 = true;  // For "flat", which GLSL 1.30 has.
 			shaderLanguageDesc_.bitwiseOps = true;
+			// Only core from GLSL 3.30. Panfrost stops at GL 3.1, for example.
+			shaderLanguageDesc_.floatBitCasts = gl_extensions.ARB_shader_bit_encoding;
 			shaderLanguageDesc_.texelFetch = "texelFetch";
 			shaderLanguageDesc_.varying_vs = "out";
 			shaderLanguageDesc_.varying_fs = "in";
