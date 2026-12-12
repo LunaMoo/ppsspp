@@ -1299,7 +1299,9 @@ void OpenGLContext::ApplySamplers() {
 		GLenum magFilt = samp->magFilt;
 		GLenum minFilt = tex->numMips > 1 ? samp->mipMinFilt : samp->minFilt;
 		renderManager_.SetTextureSampler(i, wrapS, wrapT, magFilt, minFilt, 0.0f);
-		renderManager_.SetTextureLod(i, 0.0, (float)(tex->numMips - 1), 0.0);
+		if (caps_.samplerLodControl) {
+			renderManager_.SetTextureLod(i, 0.0, (float)(tex->numMips - 1), 0.0);
+		}
 	}
 }
 
