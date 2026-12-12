@@ -47,8 +47,8 @@
 #endif
 
 // From GL_EXT_texture_compression_s3tc. Not in every platform header.
-#ifndef GL_COMPRESSED_RGB_S3TC_DXT1_EXT
-#define GL_COMPRESSED_RGB_S3TC_DXT1_EXT 0x83F0
+#ifndef GL_COMPRESSED_RGBA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1
 #endif
 
 #ifndef GL_COMPRESSED_RGBA_S3TC_DXT3_EXT

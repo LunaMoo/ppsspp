@@ -87,8 +87,8 @@ bool Thin3DFormatToGLFormatAndType(DataFormat fmt, GLuint &internalFormat, GLuin
 		break;
 
 	case DataFormat::BC1_RGBA_UNORM_BLOCK:
-		internalFormat = GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
-		format = GL_RGB;
+		internalFormat = GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+		format = GL_RGBA;
 		type = GL_FLOAT;
 		alignment = 8;
 		break;
