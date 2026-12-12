@@ -534,6 +534,7 @@ bool TestGL31Shaders() {
 	desc.varying_vs = "out";
 	desc.varying_fs = "in";
 	desc.attribute = "in";
+	desc.glslES30 = true;
 	desc.bitwiseOps = true;
 
 	std::vector<char> buffer(65536);
