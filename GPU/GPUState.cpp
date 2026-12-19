@@ -21,7 +21,12 @@
 #include "Common/Serialize/Serializer.h"
 #include "Common/Serialize/SerializeFuncs.h"
 #include "Common/Math/CrossSIMD.h"
+#include <cmath>
+
+#include "Core/Config.h"
+#include "Core/HLE/sceCtrl.h"
 #include "Core/MemMap.h"
+#include "Core/System.h"
 #include "GPU/ge_constants.h"
 #include "GPU/GPUCommon.h"
 #include "GPU/GPUState.h"
@@ -380,7 +385,7 @@ void GPUStateCache::DoState(PointerWrap &p) {
 	}
 }
 
-static constexpr const char * g_gpuUseFlagNames[32] = {
+static constexpr const char * g_gpuUseFlagNames[] = {
 	"GPU_USE_DUALSOURCE_BLEND",
 	"GPU_USE_LIGHT_UBERSHADER",
 	"GPU_USE_FRAGMENT_TEST_CACHE",
@@ -392,7 +397,7 @@ static constexpr const char * g_gpuUseFlagNames[32] = {
 	"GPU_USE_ANISOTROPY",
 	"GPU_USE_CLEAR_RAM_HACK",
 	"GPU_USE_FRAGMENT_DEPTH_WRITE",
-	"GPU_USE_SMOOTH_16BIT_COLOR",
+	"GPU_USE_ZERO_TO_ONE_DEPTH",
 	"GPU_USE_TEX_SAMPLING",
 	"GPU_USE_16BIT_FORMATS",
 	"GPU_USE_DEPTH_CLAMP",
@@ -413,22 +418,23 @@ static constexpr const char * g_gpuUseFlagNames[32] = {
 	"GPU_USE_VIRTUAL_REALITY",
 	"GPU_USE_SINGLE_PASS_STEREO",
 	"GPU_USE_SIMPLE_STEREO_PERSPECTIVE",
+	"GPU_USE_SMOOTH_16BIT_COLOR",
 };
 
 const char *GpuUseFlagToString(int useFlag) {
-	if ((u32)useFlag < 32) {
+	if ((u32)useFlag < ARRAY_SIZE(g_gpuUseFlagNames)) {
 		return g_gpuUseFlagNames[useFlag];
 	} else {
 		return "N/A";
 	}
 }
 
-bool GPUStateCache::SetUseFlags(const u32 newFlags) {
+bool GPUStateCache::SetUseFlags(const u64 newFlags) {
 	if (newFlags != useFlags_) {
 		if (useFlags_ != 0 && newFlags != 0) {
-			INFO_LOG(Log::G3D, "Shader useflags changed from %08x to %08x:", useFlags_, newFlags);
-			for (int i = 0; i < 32; i++) {
-				const int mask = 1 << i;
+			INFO_LOG(Log::G3D, "Shader useflags changed from %016llx to %016llx:", (unsigned long long)useFlags_, (unsigned long long)newFlags);
+			for (int i = 0; i < (int)ARRAY_SIZE(g_gpuUseFlagNames); i++) {
+				const u64 mask = (u64)1 << i;
 				bool oldVal = (useFlags_ & mask) != 0;
 				bool newVal = (newFlags & mask) != 0;
 				if (oldVal != newVal) {
@@ -440,4 +446,125 @@ bool GPUStateCache::SetUseFlags(const u32 newFlags) {
 		useFlags_ = newFlags;
 	}
 	return useFlagsChanged;
+}
+
+const float *GetRenderProjMatrix(float temp[16]) {
+	const float *m = gstate.projMatrix;
+	const float percent = g_Config.fFieldOfViewPercentage;
+	const float aspect = g_Config.fProjectionAspectRatio;
+	// Only perspective projections (Z feeds W). Orthographic ones are usually 2D, like a HUD.
+	if ((percent == 100.0f && aspect == 1.0f) || percent <= 0.0f || aspect <= 0.0f || m[11] == 0.0f || !gstate_c.cameraHacksActive) {
+		return m;
+	}
+	// Scaling clip X and Y by 1/k looks the same as scaling W by k (what VR's field of view setting
+	// does), but leaves depth alone. The aspect ratio, relative to 480:272, widens X only.
+	const float yScale = 100.0f / percent;
+	const float xScale = yScale / aspect;
+	for (int i = 0; i < 16; i += 4) {
+		temp[i] = m[i] * xScale;
+		temp[i + 1] = m[i + 1] * yScale;
+		temp[i + 2] = m[i + 2];
+		temp[i + 3] = m[i + 3];
+	}
+	return temp;
+}
+
+void UpdateCameraHacksForFrame() {
+	// VR applies the camera offsets itself, and has its own field of view setting.
+	gstate_c.cameraHacksActive = g_Config.b3DCameraHacks && !gstate_c.Use(GPU_USE_VIRTUAL_REALITY) && !(__CtrlPeekButtons() & CTRL_SCREEN);
+	gstate_c.cameraOffsetActive = gstate_c.cameraHacksActive &&
+		(g_Config.fCameraDistance != 0.0f || g_Config.fCameraHeight != 0.0f || g_Config.fCameraSide != 0.0f || g_Config.fCameraPitch != 0.0f);
+	gstate_c.cameraChanged = gstate_c.cameraOffsetActive ||
+		(gstate_c.cameraHacksActive && (g_Config.fFieldOfViewPercentage != 100.0f || g_Config.fProjectionAspectRatio != 1.0f));
+	if (gstate_c.cameraOffsetActive) {
+		// The offsets need the game's world scale and mirroring. Loaded here, so the hacks can be turned on in-game.
+		PSP_CoreParameter().compat.LoadVR();
+	}
+}
+
+// The VR camera's offsets (VRCamera* in the ini) on a flat screen. This is UpdateVRViewMatrices() and
+// UpdateVRView() in Common/VR/PPSSPPVR.cpp with the head pose at identity and no reprojection, the way the
+// VRForce developer setting ran them without a headset, worked out for a rotation around X only.
+const float *GetRenderViewMatrix(float temp[12]) {
+	const float *v = gstate.viewMatrix;
+	if (!gstate_c.cameraOffsetActive) {
+		return v;
+	}
+
+	// 2D draws keep the game's camera (Is2DVRObject).
+	const float *p = gstate.projMatrix;
+	const float eps = 0.001f;
+	if (fabsf(fabsf(p[12]) - 1.0f) < eps && fabsf(fabsf(p[13]) - 1.0f) < eps && fabsf(fabsf(p[14]) - 1.0f) < eps) {
+		return v;
+	}
+	if ((fabsf(p[0]) > 10.0f && fabsf(p[5]) > 10.0f) || fabsf(p[15] - 1.0f) < eps) {
+		return v;
+	}
+	static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	bool projIdentity = true;
+	for (int i = 0; i < 16; i++) {
+		if (fabsf(p[i] - identity[i]) > eps) {
+			projIdentity = false;
+			break;
+		}
+	}
+	if (projIdentity) {
+		return v;
+	}
+
+	const VRCompat &compat = PSP_CoreParameter().compat.vrCompat();
+	if (compat.IdentityViewHack) {
+		bool viewIdentity = true;
+		for (int i = 0; i < 12; i++) {
+			if (fabsf(v[i] - identity[(i / 3) * 4 + i % 3]) > eps) {
+				viewIdentity = false;
+				break;
+			}
+		}
+		if (viewIdentity) {
+			return v;
+		}
+	}
+
+	// Which axes the game's projection mirrors (UpdateVRParams).
+	const float mirrorX = p[0] < 0.0f ? -1.0f : 1.0f;
+	const float mirrorY = p[5] < 0.0f ? -1.0f : 1.0f;
+	const float mirrorZ = p[10] > 0.0f ? -1.0f : 1.0f;
+	int variant = 1 + (p[0] < 0.0f) + ((p[5] < 0.0f) << 1) + ((p[10] < 0.0f) << 2);
+	if (compat.MirroringVariant > 0) {
+		variant = compat.MirroringVariant;
+	}
+	const bool mirrorPitch = variant > 2;
+
+	const float scale = compat.UnitsPerMeter > 0.0f ? compat.UnitsPerMeter : 1.0f;
+	const float pitch = g_Config.fCameraPitch * (3.14159265f / 180.0f);
+	const float s = sinf(pitch);
+	const float c = cosf(pitch);
+	const float offsetY = s * g_Config.fCameraDistance + c * g_Config.fCameraHeight;
+	const float offsetZ = c * g_Config.fCameraDistance - s * g_Config.fCameraHeight;
+
+	// The camera's rotation around X, and its translation (the offsets, rotated by it).
+	const float sr = mirrorPitch ? -s : s;
+	const float rot[3][3] = {
+		{ 1.0f, 0.0f, 0.0f },
+		{ 0.0f, c, -sr },
+		{ 0.0f, sr, c },
+	};
+	const float offset[3] = {
+		-g_Config.fCameraSide * scale * mirrorX,
+		-offsetY * scale * mirrorY,
+		offsetZ * scale * mirrorZ,
+	};
+
+	// view space -> camera: rotate each row of the 4x3 (the three axes and the translation), then move.
+	for (int r = 0; r < 4; r++) {
+		const float *row = v + r * 3;
+		for (int i = 0; i < 3; i++) {
+			temp[r * 3 + i] = rot[i][0] * row[0] + rot[i][1] * row[1] + rot[i][2] * row[2];
+		}
+	}
+	for (int i = 0; i < 3; i++) {
+		temp[9 + i] += rot[i][0] * offset[0] + rot[i][1] * offset[1] + rot[i][2] * offset[2];
+	}
+	return temp;
 }

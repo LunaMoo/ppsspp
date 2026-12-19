@@ -390,6 +390,23 @@ void ZeroNetAdhocMatchingThreads();
 void DoNetAdhocMatchingPollEvent(PointerWrap &p, bool saved);
 
 bool __NetAdhocConnected() {
+	if (!netAdhocInited || !netAdhocctlInited) {
+		return false;
+	}
+	if (adhocctlState == ADHOCCTL_STATE_CONNECTED || adhocctlState == ADHOCCTL_STATE_GAMEMODE) {
+		return true;
+	}
+	// Also while scanning, and while a Connect, Create or Disconnect waits for its event. Ad hoc timeouts
+	// count emulated time, so fast-forwarding through a join over an internet server (which answers in
+	// real time) can run them out. Only while the server is there or being logged in to, though: with no
+	// server, nothing answers, and Colin McRae Rally 2005 Plus keeps a join to its lobby pending during races.
+	if (adhocctlState == ADHOCCTL_STATE_DISCONNECTED && !isAdhocctlBusy) {
+		return false;
+	}
+	return g_adhocServerConnected || isAdhocctlNeedLogin;
+}
+
+bool __NetAdhocInGroup() {
 	return netAdhocInited && netAdhocctlInited && (adhocctlState == ADHOCCTL_STATE_CONNECTED || adhocctlState == ADHOCCTL_STATE_GAMEMODE);
 }
 
@@ -427,6 +444,21 @@ static bool pdpDatagramWaiting(int id);
 static void pdpFillQueues();
 static void pdpDropQueue(const AdhocSocket *sock);
 
+// Resumes the thread only if it's still blocked in a game mode call. By the time the scheduler gets
+// to it, the thread may be in some other wait: right after ExitGameMode, Star Wars: The Force
+// Unleashed's host waits for its sound thread to end, and woken from that early, it hangs.
+static void ResumeGameModeWait(SceUID threadID, bool useWaitValue, u32 result) {
+	u32 error;
+	if (__KernelGetWaitID(threadID, WAITTYPE_NET, error) != GAMEMODE_WAITID || error != 0) {
+		return;
+	}
+	if (useWaitValue) {
+		result = __KernelGetWaitValue(threadID, error);
+	}
+	DEBUG_LOG(Log::sceNet, "GameMode: Resuming Thread %d (Result = %08x)", threadID, result);
+	__KernelResumeThreadFromWait(threadID, result);
+}
+
 static void __GameModeNotify(u64 userdata, int cyclesLate) {
 	SceUID threadID = userdata >> 32;
 	u32 error;
@@ -442,7 +474,7 @@ static void __GameModeNotify(u64 userdata, int cyclesLate) {
 
 				if ((gameModeSocket = sceNetAdhocPdpCreate(currentMIPS, (const char*)&masterGameModeArea.mac, ADHOC_GAMEMODE_PORT, gameModeBuffSize, 0)) < 0) {
 					ERROR_LOG(Log::sceNet, "GameMode: Failed to create socket (Error %08x)", gameModeSocket);
-					__KernelResumeThreadFromWait(threadID, gameModeSocket);
+					ResumeGameModeWait(threadID, false, gameModeSocket);
 					return;
 				}
 				else
@@ -456,10 +488,7 @@ static void __GameModeNotify(u64 userdata, int cyclesLate) {
 			auto sock = adhocSockets[gameModeSocket - 1];
 			if (!sock) {
 				WARN_LOG(Log::sceNet, "GameMode: Socket (%d) got deleted", gameModeSocket);
-				u32 waitVal = __KernelGetWaitValue(threadID, error);
-				if (error == 0) {
-					__KernelResumeThreadFromWait(threadID, waitVal);
-				}
+				ResumeGameModeWait(threadID, true, 0);
 				return;
 			}
 
@@ -581,11 +610,7 @@ static void __GameModeNotify(u64 userdata, int cyclesLate) {
 		return;
 	}
 	INFO_LOG(Log::sceNet, "GameMode Scheduler (%d, %d) has ended", gameModeSocket, gameModeBuffSize);
-	u32 waitVal = __KernelGetWaitValue(threadID, error);
-	if (error == 0) {
-		DEBUG_LOG(Log::sceNet, "GameMode: Resuming Thread %d after Master Deleted (Result = %08x)", threadID, waitVal);
-		__KernelResumeThreadFromWait(threadID, waitVal);
-	}
+	ResumeGameModeWait(threadID, true, 0);
 }
 
 // How often the adhocctl client looks at what the Adhoc Server sent, in emulated time.

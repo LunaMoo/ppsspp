@@ -74,6 +74,9 @@ void GPUCommon::BeginHostFrame(const DisplayLayoutConfig &config) {
 	// TODO: Assume config may have changed - maybe move to resize.
 	gstate_c.Dirty(DIRTY_ALL);
 
+	// Holding Screen shows the game's own view. DIRTY_ALL above picks up a change.
+	UpdateCameraHacksForFrame();
+
 	UpdateCmdInfo();
 
 	UpdateMSAALevel(draw_);
@@ -1519,7 +1522,7 @@ void GPUCommon::Execute_BoundingBox(u32 op, u32 diff) {
 	const VertexDecoder *dec = drawEngineCommon_->GetVertexDecoder(vertType);
 	int bytesRead = (useInds ? 1 : dec->VertexSize()) * count;
 
-	if (!Memory::IsValidRange(gstate_c.vertexAddr, bytesRead)) {
+	if (!Memory::IsValidRange(gstate_c.vertexAddr, bytesRead) || IsMisalignedFloatVertexData(gstate_c.vertexAddr, vertType)) {
 		ERROR_LOG(Log::G3D, "Bad bounding box data: %06x", count);
 		// Data seems invalid. Let's assume the box test passed.
 		currentList->bboxResult = true;
@@ -1543,8 +1546,14 @@ void GPUCommon::Execute_BoundingBox(u32 op, u32 diff) {
 	// The PSP only seems to vary the result based on a single range of 0x100.
 	if (count > 0x200) {
 		// The second to last set of 0x100 is checked (even for odd counts.)
-		size_t skipSize = (count - 0x200) * dec->VertexSize();
-		currentList->bboxResult = drawEngineCommon_->TestBoundingBox((const uint8_t *)control_points + skipSize, inds, 0x100, dec, vertType);
+		const u32 skipSize = (count - 0x200) * dec->VertexSize();
+		// The indices were only range-checked against the unshifted vertex address.
+		if (useInds && !IsValidDrawRange(gstate_c.vertexAddr + skipSize, gstate_c.indexAddr, 0x100, vertType, dec->VertexSize())) {
+			ERROR_LOG(Log::G3D, "Invalid inds in bounding box check");
+			currentList->bboxResult = true;
+		} else {
+			currentList->bboxResult = drawEngineCommon_->TestBoundingBox((const uint8_t *)control_points + skipSize, inds, 0x100, dec, vertType);
+		}
 	} else if (count > 0x100) {
 		int checkSize = count - 0x100;
 		currentList->bboxResult = drawEngineCommon_->TestBoundingBox(control_points, inds, checkSize, dec, vertType);
@@ -1844,7 +1853,7 @@ void GPUCommon::Execute_ProjMtxNum(u32 op, u32 diff) {
 			if (dst[i] != newVal) {
 				Flush();
 				dst[i] = newVal;
-				gstate_c.Dirty(DIRTY_PROJMATRIX | DIRTY_WORLD_VIEW_PROJ_MATRIX | DIRTY_VIEW_PROJ_MATRIX | DIRTY_CULL_MATRIX);
+				gstate_c.Dirty(DIRTY_PROJMATRIX | DIRTY_WORLD_VIEW_PROJ_MATRIX | DIRTY_VIEW_PROJ_MATRIX | DIRTY_CULL_MATRIX | (gstate_c.cameraOffsetActive ? DIRTY_VIEWMATRIX : 0));
 			}
 			if (++i >= end) {
 				break;
@@ -1867,7 +1876,7 @@ void GPUCommon::Execute_ProjMtxData(u32 op, u32 diff) {
 	if (num < 16 && newVal != ((const u32 *)gstate.projMatrix)[num]) {
 		Flush();
 		((u32 *)gstate.projMatrix)[num] = newVal;
-		gstate_c.Dirty(DIRTY_PROJMATRIX | DIRTY_WORLD_VIEW_PROJ_MATRIX | DIRTY_VIEW_PROJ_MATRIX | DIRTY_CULL_MATRIX);
+		gstate_c.Dirty(DIRTY_PROJMATRIX | DIRTY_WORLD_VIEW_PROJ_MATRIX | DIRTY_VIEW_PROJ_MATRIX | DIRTY_CULL_MATRIX | (gstate_c.cameraOffsetActive ? DIRTY_VIEWMATRIX : 0));
 	}
 	num++;
 	if (num <= 16)
@@ -2976,8 +2985,10 @@ void GPUCommon::UpdateMatrixProducts() {
 
 	// Compute any dirty product matrices.
 	if (gstate_c.IsDirty(DIRTY_VIEW_PROJ_MATRIX)) {
-		Mat4x3F32 view(gstate.viewMatrix);
-		Mat4F32 proj(gstate.projMatrix);
+		float viewTemp[12];
+		Mat4x3F32 view(GetRenderViewMatrix(viewTemp));
+		float temp[16];
+		Mat4F32 proj(GetRenderProjMatrix(temp));
 		Mul4x3By4x4(view, proj).Store(gstate_c.viewproj);
 	}
 

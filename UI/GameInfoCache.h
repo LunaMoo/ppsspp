@@ -202,6 +202,11 @@ public:
 	// Always left empty for anything that isn't an ISO.
 	BundledUpdateInfo bundledUpdate;
 
+	// For PSP_ISO, with PARAM_SFO: what the disc holds (PSP_UMD_TYPE_* bits), and for a disc with video,
+	// whether its game can boot.
+	u32 umdDiscType = 0;
+	bool umdHasBootableGame = false;
+
 	std::string errorString;
 
 	// For a ZArchive: the archive paths of its discs, and which of them the info is about (the one it

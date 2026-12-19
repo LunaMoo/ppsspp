@@ -230,6 +230,8 @@ static std::set<CoreLifecycleFunc> lifecycleFuncs;
 // This can be read and written from ANYWHERE.
 volatile CoreState coreState = CORE_POWERDOWN;
 CoreState preGeCoreState = CORE_POWERDOWN;
+// The GE run being stepped started from the GE interrupt, not a split syscall.
+static bool geSteppingOutsideSyscall = false;
 // If true, core state has been changed, but JIT has probably not noticed yet.
 volatile bool coreStatePending = false;
 
@@ -337,6 +339,8 @@ void Core_ListenLifecycle(CoreLifecycleFunc func) {
 void Core_NotifyLifecycle(CoreLifecycle stage) {
 	if (stage == CoreLifecycle::STARTING) {
 		Core_ResetException();
+		// The previous game may have been shut down while stepping a GE run from its GE interrupt.
+		geSteppingOutsideSyscall = false;
 		// A step queued against the game that just went away must not run against the new one.
 		std::lock_guard<std::mutex> guard(g_stepMutex);
 		g_cpuStepQueue.clear();
@@ -457,8 +461,17 @@ void Core_RunLoopUntil(u64 globalticks) {
 
 			case DLResult::Error: // We should elegantly report the error somehow, or I guess ignore it.
 			case DLResult::Done: // Done executing for now
-				hleFinishSyscallAfterGe(&mipsr4k);
-				coreState = preGeCoreState;
+				if (geSteppingOutsideSyscall) {
+					// No syscall to finish.
+					geSteppingOutsideSyscall = false;
+				} else {
+					hleFinishSyscallAfterGe(&mipsr4k);
+				}
+				// Finishing the syscall can deliver a GE interrupt whose list stops in the GE debugger
+				// again. Then that's where we are now.
+				if (coreState != CORE_STEPPING_GE) {
+					coreState = preGeCoreState;
+				}
 				break;
 
 			default:
@@ -480,6 +493,24 @@ void Core_SwitchToGe() {
 	// TODO: This should be an atomic exchange. Or we add bitflags into coreState.
 	preGeCoreState = coreState;
 	coreState = CORE_RUNNING_GE;
+	// A syscall that didn't split ran into a GE break asked for from another thread in the meantime,
+	// and split afterwards. The list has already stopped.
+	if (gpu && gpu->IsStoppedAtDebugBreak()) {
+		GPUStepping::EnterStepping(coreState);
+	}
+}
+
+void Core_EnterGeSteppingOutsideSyscall() {
+	// From inside a GE run (an interrupt delivered while finishing a split syscall), preGeCoreState
+	// already says where to go back to.
+	if (coreState != CORE_RUNNING_GE) {
+		preGeCoreState = coreState;
+	}
+	// A CPU step that ran a syscall can deliver the interrupt. Then it's back to CPU stepping afterwards.
+	const CoreState state = coreState == CORE_STEPPING_CPU ? CORE_RUNNING_GE : coreState;
+	if (GPUStepping::EnterStepping(state)) {
+		geSteppingOutsideSyscall = true;
+	}
 }
 
 bool Core_RequestCPUStep(CPUStepType type) {
@@ -1079,6 +1110,19 @@ void Core_ExecException(u32 address, u32 pc, ExecExceptionType type) {
 	Core_Break(BreakReason::CpuException, address);
 }
 
+// Ignore and Log let the guest run on. A guest looping on an exception stretches a frame out for seconds
+// (an ANR on Android), like bad accesses do, so past the same limit per frame we break instead.
+static bool TooManyIgnoredThisFrame(ExceptionAction action) {
+	if (action == ExceptionAction::Break) {
+		return false;
+	}
+	if (Memory::IgnoredBadAccessLimitReached()) {
+		return true;
+	}
+	Memory::CountIgnoredBadAccess();
+	return false;
+}
+
 void Core_BreakException(u32 pc) {
 	MIPSExceptionInfo e{};
 	e.type = MIPSExceptionType::BREAK;
@@ -1090,7 +1134,11 @@ void Core_BreakException(u32 pc) {
 	char msg[512];
 	snprintf(msg, sizeof(msg), "CPU exception: break instruction hit at %08x%s. Ignoring (use --break=log for more details or --break=break to break)", pc, pcSuffix.c_str());
 
-	const ExceptionAction action = ResolveExceptionAction((ExceptionAction)g_Config.iExceptionActionBreak);
+	ExceptionAction action = ResolveExceptionAction((ExceptionAction)g_Config.iExceptionActionBreak);
+	if (TooManyIgnoredThisFrame(action)) {
+		snprintf(msg, sizeof(msg), "CPU exception: break instruction hit at %08x%s (over %d ignored in one frame)", pc, pcSuffix.c_str(), Memory::MaxIgnoredBadAccessesPerFrame());
+		action = ExceptionAction::Break;
+	}
 	if (action == ExceptionAction::Ignore) {
 		// Simplest logging and continue.
 		Core_SendDebugOutput(LogLevel::LINFO, StringFromFormat("Ignoring CPU exception: break instruction hit at %08x%s", pc, pcSuffix.c_str()));
@@ -1129,14 +1177,18 @@ void Core_FPUException(u32 pc, FPUExceptionType type) {
 	const char *desc = FPUExceptionTypeAsString(type);
 	const std::string pcSuffix = ModuleAddressSuffix(pc);
 
-	const ExceptionAction action = ResolveExceptionAction((ExceptionAction)g_Config.iExceptionActionBreak);
+	ExceptionAction action = ResolveExceptionAction((ExceptionAction)g_Config.iExceptionActionBreak);
+	const bool tooMany = TooManyIgnoredThisFrame(action);
+	if (tooMany) {
+		action = ExceptionAction::Break;
+	}
 	if (action == ExceptionAction::Ignore) {
 		Core_SendDebugOutput(LogLevel::LINFO, StringFromFormat("Ignoring FPU exception: %s at %08x%s", desc, pc, pcSuffix.c_str()));
 		return;
 	}
 
 	char msg[512];
-	snprintf(msg, sizeof(msg), "FPU exception: %s at %08x%s, unmasked in fcr31 (%08x)", desc, pc, pcSuffix.c_str(), currentMIPS->fcr31);
+	snprintf(msg, sizeof(msg), "FPU exception: %s at %08x%s, unmasked in fcr31 (%08x)%s", desc, pc, pcSuffix.c_str(), currentMIPS->fcr31, tooMany ? " (too many ignored in one frame)" : "");
 
 	const std::string stackTrace = FormatStackTrace(WalkCurrentStack(-1));
 	Core_SendDebugOutput(LogLevel::LERROR, StringFromFormat("%s\nMIPS call stack:\n%s", msg, stackTrace.c_str()));

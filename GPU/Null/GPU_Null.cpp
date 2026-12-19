@@ -42,7 +42,7 @@ class GPU_Null : public GPUCommon {
 public:
 	explicit GPU_Null(GraphicsContext *gfxCtx);
 
-	u32 CheckGPUFeatures() const override { return 0; }
+	u64 CheckGPUFeatures() const override { return 0; }
 	void UpdateCmdInfo() override {}
 	void ExecuteOp(u32 op, u32 diff) override;
 

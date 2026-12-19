@@ -130,8 +130,8 @@ GPU_GLES::~GPU_GLES() {
 // Take the raw GL extension and versioning data and turn into feature flags.
 // TODO: This should use DrawContext::GetDeviceCaps() more and more, and eventually
 // this can be shared between all the backends.
-u32 GPU_GLES::CheckGPUFeatures() const {
-	u32 features = GPUCommonHW::CheckGPUFeatures();
+u64 GPU_GLES::CheckGPUFeatures() const {
+	u64 features = GPUCommonHW::CheckGPUFeatures();
 
 	features |= GPU_USE_16BIT_FORMATS;
 

@@ -639,7 +639,7 @@ bool TestShaderGenerators() {
 	}
 
 	// Again with the VR uniforms and the per-eye view (with VS_BIT_SIMPLE_STEREO on Vulkan).
-	const u32 oldFlags = gstate_c.GetUseFlags();
+	const u64 oldFlags = gstate_c.GetUseFlags();
 	gstate_c.SetUseFlags(oldFlags | GPU_USE_VIRTUAL_REALITY);
 	const bool vrResult = TestVertexShaders(true);
 	gstate_c.SetUseFlags(oldFlags);

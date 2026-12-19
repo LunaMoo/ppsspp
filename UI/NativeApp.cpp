@@ -266,8 +266,10 @@ struct PendingMessage {
 	std::string value;
 };
 
-static std::mutex g_pendingMutex;
-static std::vector<PendingMessage> pendingMessages;
+// Never destroyed: threads with their own global objects (like the recent files thread) can still post messages
+// while exit() runs the static destructors, in an order we don't control.
+static std::mutex &g_pendingMutex = *new std::mutex();
+static std::vector<PendingMessage> &pendingMessages = *new std::vector<PendingMessage>();
 static Draw::DrawContext *g_draw;
 static Draw::Pipeline *colorPipeline;
 static Draw::Pipeline *texColorPipeline;
@@ -502,7 +504,7 @@ void renderImDebugger(Draw::DrawContext *draw) {
 }
 
 
-std::vector<std::function<void()>> g_pendingClosures;
+static std::vector<std::function<void()>> &g_pendingClosures = *new std::vector<std::function<void()>>();
 
 AudioBackend *g_audioBackend = nullptr;
 
@@ -1784,7 +1786,7 @@ bool NativeKey(const KeyInput &key) {
 	System_Notify(SystemNotification::ACTIVITY);
 
 	// VR actions
-	if ((IsVREnabled() || g_Config.bForceVR) && !UpdateVRKeys(key)) {
+	if (IsVREnabled() && !UpdateVRKeys(key)) {
 		return false;
 	}
 
@@ -1990,7 +1992,7 @@ bool NativeKey(const KeyInput &key) {
 
 void NativeAxis(const AxisInput *axes, size_t count) {
 	// VR actions
-	if ((IsVREnabled() || g_Config.bForceVR) && !UpdateVRAxis(axes, count)) {
+	if (IsVREnabled() && !UpdateVRAxis(axes, count)) {
 		return;
 	}
 
@@ -2291,6 +2293,17 @@ void Native_RemoveOutput(int id) {
 	request.type = OutputRequest::Type::REMOVE;
 	request.id = id;
 	std::lock_guard<std::mutex> guard(g_outputRequestLock);
+	// If the output hasn't been added yet (the graphics were down since), drop its requests instead. The caller
+	// releases the window once this returns, so a queued ADD would create a swapchain on a released window.
+	const bool addPending = std::any_of(g_outputRequests.begin(), g_outputRequests.end(), [id](const OutputRequest &r) {
+		return r.id == id && r.type == OutputRequest::Type::ADD;
+	});
+	if (addPending) {
+		g_outputRequests.erase(std::remove_if(g_outputRequests.begin(), g_outputRequests.end(), [id](const OutputRequest &r) {
+			return r.id == id;
+		}), g_outputRequests.end());
+		return;
+	}
 	g_outputRequests.push_back(request);
 	g_outputRequestsQueued++;
 }

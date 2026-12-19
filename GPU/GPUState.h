@@ -459,14 +459,14 @@ struct UVScale {
 	float uOff, vOff;
 };
 
-#define FLAG_BIT(x) (u32)(1U << x)
+#define FLAG_BIT(x) ((u64)1 << (x))
 
 // These flags are mainly to make sure that we make decisions on code path in a single
 // location. Sometimes we need to take things into account in multiple places, it helps
 // to centralize into flags like this. They're also fast to check since the cache line
 // will be hot.
 // NOTE: Do not forget to update the string array at the end of GPUState.cpp!
-enum : u32 {
+enum : u64 {
 	GPU_USE_DUALSOURCE_BLEND = FLAG_BIT(0),
 	GPU_USE_LIGHT_UBERSHADER = FLAG_BIT(1),
 	GPU_USE_FRAGMENT_TEST_CACHE = FLAG_BIT(2),
@@ -480,8 +480,7 @@ enum : u32 {
 	GPU_USE_ANISOTROPY = FLAG_BIT(8),
 	GPU_USE_CLEAR_RAM_HACK = FLAG_BIT(9),
 	GPU_USE_FRAGMENT_DEPTH_WRITE = FLAG_BIT(10),  // gl_FragDepth. GLES 2 doesn't have it.
-	// "16-bit color rounding" set to Smooth: the shader takes off the rounding's average loss instead of rounding.
-	GPU_USE_SMOOTH_16BIT_COLOR = FLAG_BIT(11),
+	GPU_USE_ZERO_TO_ONE_DEPTH = FLAG_BIT(11),  // Clip space Z goes from 0 to W, not from -W.
 	GPU_USE_TEX_SAMPLING = FLAG_BIT(12),  // Textures are read through a texture sampling shader (GetTextureSamplingShaderSource).
 	GPU_USE_16BIT_FORMATS = FLAG_BIT(13),
 	GPU_USE_DEPTH_CLAMP = FLAG_BIT(14),
@@ -491,7 +490,6 @@ enum : u32 {
 	// Vulkan without framebuffer fetch: a draw that reads the framebuffer a primitive at a time (ReadsFramebufferPerDraw())
 	// reads the render target itself as an input attachment, after a barrier, instead of a copy (UsesFramebufferFeedback()).
 	GPU_USE_FRAMEBUFFER_FEEDBACK = FLAG_BIT(18),
-	// Free bits: none
 	GPU_USE_FRAMEBUFFER_ARRAYS = FLAG_BIT(19),
 	GPU_USE_FRAMEBUFFER_FETCH = FLAG_BIT(20),
 	GPU_USE_FULL_PRECISION_IN_FRAGMENT = FLAG_BIT(21),  // Required for the min-max/depthclamp in fragment shader stuff
@@ -506,6 +504,9 @@ enum : u32 {
 	GPU_USE_VIRTUAL_REALITY = FLAG_BIT(29),
 	GPU_USE_SINGLE_PASS_STEREO = FLAG_BIT(30),
 	GPU_USE_SIMPLE_STEREO_PERSPECTIVE = FLAG_BIT(31),
+	// "16-bit color rounding" set to Smooth: the shader takes off the rounding's average loss instead of rounding.
+	GPU_USE_SMOOTH_16BIT_COLOR = FLAG_BIT(32),
+	// Free bits: 33-63
 };
 
 // Note that this take a flag index, not the bit value.
@@ -527,10 +528,10 @@ enum class SubmitType {
 extern GEState gstate;
 
 struct GPUStateCache {
-	bool Use(u32 flags) const { return (useFlags_ & flags) != 0; } // Return true if ANY of flags are true.
-	bool UseAll(u32 flags) const { return (useFlags_ & flags) == flags; } // Return true if ALL flags are true.
+	bool Use(u64 flags) const { return (useFlags_ & flags) != 0; } // Return true if ANY of flags are true.
+	bool UseAll(u64 flags) const { return (useFlags_ & flags) == flags; } // Return true if ALL flags are true.
 
-	u32 UseFlags() const { return useFlags_; }
+	u64 UseFlags() const { return useFlags_; }
 
 	uint64_t GetDirtyUniforms() { return dirty & DIRTY_ALL_UNIFORMS; }
 	void Dirty(u64 what) {
@@ -627,15 +628,15 @@ struct GPUStateCache {
 			Dirty(DIRTY_UVSCALEOFFSET);
 		}
 	}
-	bool SetUseFlags(u32 newFlags);
+	bool SetUseFlags(u64 newFlags);
 
 	// When checking for a single flag, use Use()/UseAll().
-	u32 GetUseFlags() const {
+	u64 GetUseFlags() const {
 		return useFlags_;
 	}
 
 private:
-	u32 useFlags_;
+	u64 useFlags_;
 public:
 	u32 vertexAddr;
 	u32 indexAddr;
@@ -729,9 +730,6 @@ public:
 	float effectOpacity;
 	// What's been drawn over the render target since the self-texturing copy was taken, not counting queued draws.
 	DrawnBounds drawnSinceSelfTextureCopy;
-	// TolerantDepthEqual: the current draw's EQUAL depth test is done as GEQUAL, with its Z raised by
-	// tolerantDepthEqualOffset (in the viewport Z offset uniform). See DepthTestFunctionForDraw.
-	bool tolerantDepthEqual;
 	// For Bugs::EQUAL_DEPTH_TEST_BROKEN: the current draw tests EQUAL, which the backend may then do with
 	// shaderDepthEqual.
 	bool depthEqualNeedsShader;
@@ -748,6 +746,15 @@ public:
 
 	// DST squared, used in Brave Story
 	bool dstSquared;
+
+	// The 3D camera hacks apply: on, not on VR, and the Screen button isn't held. Latched once per host frame.
+	bool cameraHacksActive;
+	// The camera offsets (GetRenderViewMatrix) apply, latched with the above. The view matrix then
+	// also depends on the projection, so changing the projection dirties the view too.
+	bool cameraOffsetActive;
+	// The camera hacks change what's on screen (offsets, field of view or aspect ratio), latched with the above.
+	// The PSP's culling then removes geometry that's visible, so we relax it like on VR.
+	bool cameraChanged;
 
 	// TODO: These should be accessed from the current VFB object directly.
 	u32 curRTWidth;
@@ -802,3 +809,10 @@ class GPUInterface;
 class GPUCommon;
 
 extern GPUStateCache gstate_c;
+
+// The projection matrix to render with: gstate.projMatrix, or that with the field of view hack applied, in temp.
+const float *GetRenderProjMatrix(float temp[16]);
+// The view matrix to render with (4x3, like gstate.viewMatrix): that, or that moved by the camera offsets, in temp.
+const float *GetRenderViewMatrix(float temp[12]);
+// Latches cameraHacksActive and cameraOffsetActive, once per host frame.
+void UpdateCameraHacksForFrame();

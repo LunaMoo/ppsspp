@@ -311,7 +311,8 @@ void LinkedShader::UpdateUniforms(const ShaderID &vsid, const ShaderLanguageDesc
 	// Update any dirty uniforms before we draw
 	if (dirty & DIRTY_PROJMATRIX) {
 		Matrix4x4 matrix;
-		memcpy(&matrix, gstate.projMatrix, 16 * sizeof(float));
+		float temp[16];
+		memcpy(&matrix, GetRenderProjMatrix(temp), 16 * sizeof(float));
 		render_->SetUniformM4x4(&u_proj, matrix.m);
 	}
 	if (dirty & DIRTY_FRAMEBUFFER_DIM) {
@@ -395,7 +396,8 @@ void LinkedShader::UpdateUniforms(const ShaderID &vsid, const ShaderLanguageDesc
 		SetMatrix4x3(render_, &u_world, gstate.worldMatrix);
 	}
 	if (dirty & DIRTY_VIEWMATRIX) {
-		SetMatrix4x3(render_, &u_view, gstate.viewMatrix);
+		float temp[12];
+		SetMatrix4x3(render_, &u_view, GetRenderViewMatrix(temp));
 	}
 	if (dirty & DIRTY_TEXMATRIX) {
 		SetMatrix4x3(render_, &u_texmtx, gstate.tgenMatrix);
@@ -778,12 +780,12 @@ enum class CacheDetectFlags {
 };
 
 #define CACHE_HEADER_MAGIC 0x83277592
-#define CACHE_VERSION 56
+#define CACHE_VERSION 57
 
 struct CacheHeader {
 	uint32_t magic;
 	uint32_t version;
-	uint32_t useFlags;
+	uint64_t useFlags;
 	uint32_t detectFlags;
 	uint32_t numVertexShaders;
 	uint32_t numFragmentShaders;

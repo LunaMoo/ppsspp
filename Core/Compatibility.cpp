@@ -30,6 +30,7 @@
 
 void Compatibility::Load(const std::string &gameID) {
 	Clear();
+	gameID_ = gameID;
 
 	// Allow ignoring compat settings by name (regardless of game ID.)
 	std::vector<std::string> ignored;
@@ -62,25 +63,33 @@ void Compatibility::Load(const std::string &gameID) {
 		}
 	}
 
-	const int deviceType = System_GetPropertyInt(SYSPROP_DEVICE_TYPE);
-	if ((deviceType == DEVICE_TYPE_VR) || g_Config.bForceVR) {
-		{
-			IniFile compat;
-			// This loads from assets.
-			if (compat.LoadFromVFS(g_VFS, "compatvr.ini")) {
-				CheckVRSettings(compat, gameID);
-				filesLoaded_.push_back("assets/compatvr.ini");
-			}
-		}
+	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_VR) {
+		LoadVR();
+	}
+}
 
-		{
-			IniFile compat2;
-			// This one is user-editable. Need to load it after the system one.
-			Path path = GetSysDirectory(DIRECTORY_SYSTEM) / "compatvr.ini";
-			if (compat2.Load(path)) {
-				CheckVRSettings(compat2, gameID);
-				filesLoaded_.push_back(path.ToString());
-			}
+void Compatibility::LoadVR() {
+	if (vrLoaded_ || gameID_.empty() || ignored_.find("ALL") != ignored_.end()) {
+		return;
+	}
+	vrLoaded_ = true;
+
+	{
+		IniFile compat;
+		// This loads from assets.
+		if (compat.LoadFromVFS(g_VFS, "compatvr.ini")) {
+			CheckVRSettings(compat, gameID_);
+			filesLoaded_.push_back("assets/compatvr.ini");
+		}
+	}
+
+	{
+		IniFile compat2;
+		// This one is user-editable. Need to load it after the system one.
+		Path path = GetSysDirectory(DIRECTORY_SYSTEM) / "compatvr.ini";
+		if (compat2.Load(path)) {
+			CheckVRSettings(compat2, gameID_);
+			filesLoaded_.push_back(path.ToString());
 		}
 	}
 }
@@ -90,6 +99,8 @@ void Compatibility::Clear() {
 	vrCompat_ = {};
 	activeList_.clear();
 	filesLoaded_.clear();
+	gameID_.clear();
+	vrLoaded_ = false;
 }
 
 void Compatibility::CheckSettings(IniFile &iniFile, const std::string &gameID) {
@@ -115,6 +126,7 @@ void Compatibility::CheckSettings(IniFile &iniFile, const std::string &gameID) {
 	CheckSetting(iniFile, gameID, "GoWFramerateHack60", &flags_.GoWFramerateHack60);
 	CheckSetting(iniFile, gameID, "FramerateHack30", &flags_.FramerateHack30);
 	CheckSetting(iniFile, gameID, "LimitFrameRateTo30", &flags_.LimitFrameRateTo30);
+	CheckSetting(iniFile, gameID, "LimitFrameRateTo30InAdhoc", &flags_.LimitFrameRateTo30InAdhoc);
 	CheckSetting(iniFile, gameID, "HideISOFiles", &flags_.HideISOFiles);
 	CheckSetting(iniFile, gameID, "ForceSoftwareRenderer", &flags_.ForceSoftwareRenderer);
 	CheckSetting(iniFile, gameID, "DarkStalkersPresentHack", &flags_.DarkStalkersPresentHack);
@@ -175,7 +187,6 @@ void Compatibility::CheckSettings(IniFile &iniFile, const std::string &gameID) {
 	CheckSetting(iniFile, gameID, "SelfTextureShareCopy", &flags_.SelfTextureShareCopy);
 	// It can't tell where the copy is still good without this.
 	flags_.SelfTextureCopyTracksDraws |= flags_.SelfTextureShareCopy;
-	CheckSetting(iniFile, gameID, "TolerantDepthEqual", &flags_.TolerantDepthEqual);
 	CheckSetting(iniFile, gameID, "SnapVertexXY", &flags_.SnapVertexXY);
 	CheckSetting(iniFile, gameID, "TruncateBilinear", &flags_.TruncateBilinear);
 	CheckSetting(iniFile, gameID, "DepthCLUTIntoHalves", &flags_.DepthCLUTIntoHalves);
@@ -193,7 +204,6 @@ void Compatibility::CheckSettings(IniFile &iniFile, const std::string &gameID) {
 
 void Compatibility::CheckVRSettings(IniFile &iniFile, const std::string &gameID) {
 	CheckSetting(iniFile, gameID, "ForceFlatScreen", &vrCompat_.ForceFlatScreen);
-	CheckSetting(iniFile, gameID, "ForceMono", &vrCompat_.ForceMono);
 	CheckSetting(iniFile, gameID, "IdentityViewHack", &vrCompat_.IdentityViewHack);
 	CheckSetting(iniFile, gameID, "MirroringVariant", &vrCompat_.MirroringVariant);
 	CheckSetting(iniFile, gameID, "ProjectionHack", &vrCompat_.ProjectionHack);

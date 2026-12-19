@@ -76,6 +76,7 @@
 #include "Core/FileSystems/DirectoryFileSystem.h"
 #include "Core/FileSystems/ZArchiveFileSystem.h"
 #include "Core/FileLoaders/ZArchiveFileLoader.h"
+#include "Core/FileSystems/DiscImageMemstickFileSystem.h"
 #include "Core/LuaContext.h"
 #include "Core/Loaders.h"
 #include "Core/PSPLoaders.h"
@@ -355,6 +356,24 @@ static void ShowCompatWarnings(const Compatibility &compat) {
 
 extern const std::string INDEX_FILENAME;
 
+// The folder whose disc images go in the XMB's game list. Empty for none, or if it's not the XMB we boot.
+static Path GetXMBDiscImageFolder() {
+	if (g_CoreParameter.fileToStart.GetFilename() != "vshmain.prx" || g_Config.iXmbDiscImageSource == (int)XmbDiscImageSource::OFF) {
+		return Path();
+	}
+	const Path memstickISO = g_Config.memStickDirectory / "ISO";
+	const Path folder = g_Config.iXmbDiscImageSource == (int)XmbDiscImageSource::MEMSTICK_ISO ? memstickISO : g_Config.currentDirectory;
+	if (folder.empty() || !folder.IsLocalType()) {
+		return Path();
+	}
+	// With ARK installed, its vshctrl already lists the ones in ms0:/ISO.
+	if (folder == memstickISO && (File::Exists(GetSysDirectory(DIRECTORY_SAVEDATA) / "ARK_01234/FLASH0.ARK") ||
+		File::Exists(g_Config.nandRootDirectory / "flash0/kd/ark_vshctrl.prx"))) {
+		return Path();
+	}
+	return folder;
+}
+
 // fileLoader is the game's, to find the ZArchive it came from, if any.
 static void MountFileSystems(FileLoader *fileLoader) {
 	FileSystemFlags memstickFlags = FileSystemFlags::SIMULATE_FAT32 | FileSystemFlags::CARD;
@@ -366,7 +385,13 @@ static void MountFileSystems(FileLoader *fileLoader) {
 		memstickFlags |= FileSystemFlags::STRIP_PSP;
 	}
 
-	std::shared_ptr<IFileSystem> memstickSystem = std::make_shared<DirectoryFileSystem>(&pspFileSystem, g_Config.memStickDirectory, memstickFlags);
+	std::shared_ptr<IFileSystem> memstickSystem;
+	const Path discImageFolder = GetXMBDiscImageFolder();
+	if (!discImageFolder.empty()) {
+		memstickSystem = std::make_shared<DiscImageMemstickFileSystem>(&pspFileSystem, g_Config.memStickDirectory, memstickFlags, discImageFolder);
+	} else {
+		memstickSystem = std::make_shared<DirectoryFileSystem>(&pspFileSystem, g_Config.memStickDirectory, memstickFlags);
+	}
 
 	// A game from a ZArchive can bring memory stick content along (DLC, updates). Overlay it.
 	if (ZArchiveFileLoader *zar = FindZArchiveFileLoader(fileLoader)) {
@@ -643,7 +668,13 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 	LoadGameSymbolsIfEnabled();
 
 	currentMIPS = &mipsr4k;
+	const CPUCore requestedCore = g_CoreParameter.cpuCore;
 	mipsr4k.Reset();
+	if (g_CoreParameter.cpuCore != requestedCore) {
+		auto er = GetI18NCategory(I18NCat::ERRORS);
+		*errorString = er->T("JitOutOfMemory", "Not enough memory to start the JIT. Close other apps, or restart the device.");
+		return false;
+	}
 
 	CoreTiming::Init(&mipsr4k);
 	MMIO::Init();
@@ -736,7 +767,7 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 		}
 		break;
 	case IdentifiedFileType::PPSSPP_SAVESTATE:
-		// Headless loads the state itself, as with --state.
+		// The frontend loads the state itself once booted, see bootFromState.
 		if (!Load_PSP_StateBoot(errorString)) {
 			return false;
 		}
@@ -1153,6 +1184,7 @@ void PSP_RunLoopWhileState() {
 }
 
 void PSP_RunLoopFor(int cycles) {
+	__DisplayStartHostFrame();
 	Core_RunLoopUntil(CoreTiming::GetTicks(currentMIPS) + cycles);
 }
 

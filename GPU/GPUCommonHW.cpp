@@ -558,8 +558,8 @@ void GPUCommonHW::BuildReportingInfo() {
 	reportingFullInfo_ = reportingPrimaryInfo_ + " - " + System_GetProperty(SYSPROP_GPUDRIVER_VERSION) + " - " + draw_->GetInfoString(InfoField::SHADELANGVERSION);
 }
 
-u32 GPUCommonHW::CheckGPUFeatures() const {
-	u32 features = 0;
+u64 GPUCommonHW::CheckGPUFeatures() const {
+	u64 features = 0;
 	if (draw_->GetDeviceCaps().logicOpSupported) {
 		features |= GPU_USE_LOGIC_OP;
 	}
@@ -596,6 +596,10 @@ u32 GPUCommonHW::CheckGPUFeatures() const {
 
 	if (draw_->GetDeviceCaps().fragmentShaderDepthWriteSupported) {
 		features |= GPU_USE_FRAGMENT_DEPTH_WRITE;
+	}
+
+	if (!draw_->GetShaderLanguageDesc().depthMinusOneToOne) {
+		features |= GPU_USE_ZERO_TO_ONE_DEPTH;
 	}
 
 	if (draw_->GetDeviceCaps().depthClampSupported) {
@@ -668,7 +672,7 @@ u32 GPUCommonHW::CheckGPUFeatures() const {
 	return features;
 }
 
-u32 GPUCommonHW::CheckGPUFeaturesLate(u32 features) const {
+u64 GPUCommonHW::CheckGPUFeaturesLate(u64 features) const {
 	// If we already have a 16-bit depth buffer, we don't need to round.
 	bool prefer16 = draw_->GetDeviceCaps().preferredDepthBufferFormat == Draw::DataFormat::D16;
 	if (!prefer16) {
@@ -1141,9 +1145,6 @@ void GPUCommonHW::Execute_Prim(u32 op, u32 diff) {
 	if (draw_->GetBugs().Has(Draw::Bugs::EQUAL_DEPTH_TEST_BROKEN)) {
 		UpdateShaderDepthEqual();
 	}
-	if (PSP_CoreParameter().compat.flags().TolerantDepthEqual) {
-		UpdateTolerantDepthEqual();
-	}
 
 	// For now, turn off culling on platforms where we don't have SIMD bounding box tests, like RISC-V.
 	// True means the bounding box test is skipped (through mode, morphing, skinning), not that the draw passed it.
@@ -1575,9 +1576,6 @@ void GPUCommonHW::Execute_Bezier(u32 op, u32 diff) {
 	if (draw_->GetBugs().Has(Draw::Bugs::EQUAL_DEPTH_TEST_BROKEN)) {
 		UpdateShaderDepthEqual();
 	}
-	if (PSP_CoreParameter().compat.flags().TolerantDepthEqual) {
-		UpdateTolerantDepthEqual();
-	}
 
 	int bytesRead = 0;
 	if (ColorRoundingShareDraws() > 0 && framebufferManager_->HasRoundShareCopy()) {
@@ -1664,9 +1662,6 @@ void GPUCommonHW::Execute_Spline(u32 op, u32 diff) {
 	}
 	if (draw_->GetBugs().Has(Draw::Bugs::EQUAL_DEPTH_TEST_BROKEN)) {
 		UpdateShaderDepthEqual();
-	}
-	if (PSP_CoreParameter().compat.flags().TolerantDepthEqual) {
-		UpdateTolerantDepthEqual();
 	}
 
 	int bytesRead = 0;
@@ -1765,17 +1760,6 @@ void GPUCommonHW::UpdateShaderDepthEqual() {
 		// The backend decides on shaderDepthEqual.
 		gstate_c.shaderDepthEqual = false;
 		gstate_c.Dirty(DIRTY_BLEND_STATE | DIRTY_DEPTHSTENCIL_STATE | DIRTY_FRAGMENTSHADER_STATE);
-	}
-}
-
-// See TolerantDepthEqual in compat.ini. Changes to the depth state flush first, so this is the first draw with it.
-void GPUCommonHW::UpdateTolerantDepthEqual() {
-	// Exact emulation of EQUAL wins over the tolerance.
-	const bool tolerant = gstate.isDepthTestEnabled() && gstate.getDepthTestFunction() == GE_COMP_EQUAL &&
-		!gstate.isDepthWriteEnabled() && !gstate.isModeThrough() && !gstate_c.depthEqualNeedsShader;
-	if (tolerant != gstate_c.tolerantDepthEqual) {
-		gstate_c.tolerantDepthEqual = tolerant;
-		gstate_c.Dirty(DIRTY_DEPTHSTENCIL_STATE | DIRTY_VIEWPORT_UNIFORMS);
 	}
 }
 

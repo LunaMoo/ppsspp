@@ -37,7 +37,7 @@ public:
 	~GPU_GLES();
 
 	// This gets called on startup and when we get back from settings.
-	u32 CheckGPUFeatures() const override;
+	u64 CheckGPUFeatures() const override;
 
 	void GetStats(StringWriter &w) override;
 

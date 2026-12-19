@@ -371,6 +371,8 @@ struct DrawPixelsEntry {
 	Draw::Texture *tex;
 	uint64_t contentsHash;
 	int frameNumber;
+	// The same bytes make different textures in different formats, even when the texture formats match.
+	GEBufferFormat srcFormat;
 };
 
 struct GPUDebugBuffer;
@@ -752,6 +754,16 @@ public:
 	void DiscardDepthCopy() {
 		depthCopy_ = nullptr;
 	}
+	// For Bugs::EQUAL_DEPTH_TEST_BROKEN: whether a draw has written new depth since the current render pass started.
+	void NotifyNewRenderPass() {
+		depthWrittenInPass_ = false;
+	}
+	void NotifyDepthWritten() {
+		depthWrittenInPass_ = true;
+	}
+	bool DepthWrittenInPass() const {
+		return depthWrittenInPass_;
+	}
 	// The target hasn't changed, but texturing from it should see the latest drawing. With SelfTextureShareCopy,
 	// we know where that is, so the copy can still be used for the rest.
 	void NotifyTexFlush();
@@ -926,6 +938,7 @@ protected:
 	// See BindDepthCopyAsTexture.
 	Draw::Framebuffer *depthCopy_ = nullptr;
 	const VirtualFramebuffer *depthCopyVfb_ = nullptr;
+	bool depthWrittenInPass_ = false;
 
 	// The range of PSP memory that may contain FBOs.  So we can skip iterating.
 	u32 framebufColorRangeEnd_ = 0;

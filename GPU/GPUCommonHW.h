@@ -19,7 +19,7 @@ public:
 	void DeviceLost() override;
 	void DeviceRestore(Draw::DrawContext *draw) override;
 
-	u32 CheckGPUFeatures() const override;
+	u64 CheckGPUFeatures() const override;
 
 	// From GPUDebugInterface.
 	bool GetCurrentFramebuffer(GPUDebugBuffer &buffer, GPUDebugFramebufferType type, int maxRes) override;
@@ -64,8 +64,6 @@ public:
 
 	void Execute_TexFlush(u32 op, u32 diff);
 	void NoteSelfTextureDraw(const VirtualFramebuffer *vfb, DrawnBounds bounds);
-
-	void UpdateTolerantDepthEqual();
 	void UpdateShaderDepthEqual();
 
 	// TODO: Have these return an error code if they jump to a bad address. If bad, stop the FastRunLoop.
@@ -101,7 +99,7 @@ protected:
 	void CheckRenderResized(const DisplayLayoutConfig &config) override;
 	void CheckConfigChanged(const DisplayLayoutConfig &config) override;
 
-	u32 CheckGPUFeaturesLate(u32 features) const;
+	u64 CheckGPUFeaturesLate(u64 features) const;
 
 	int msaaLevel_ = 0;
 	ShaderManagerCommon *shaderManager_ = nullptr;

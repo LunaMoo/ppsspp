@@ -358,7 +358,9 @@ add_library(Core STATIC
 	FFMPEGCompat.h
 	FileSystems/tlzrc.cpp
 	FileSystems/BlobFileSystem.cpp
+	FileSystems/DiscImageMemstickFileSystem.cpp
 	FileSystems/BlobFileSystem.h
+	FileSystems/DiscImageMemstickFileSystem.h
 	FileSystems/BlockDevices.cpp
 	FileSystems/BlockDevices.h
 	FileSystems/CHDCompress.cpp

@@ -148,20 +148,20 @@ std::vector<uint8_t> ShaderManagerD3D11::GetBytecode(const char *code, size_t si
 	return bytecode;
 }
 
-void ShaderManagerD3D11::PrecompileForFlags(u32 useFlags, std::string_view samplingSource) {
+void ShaderManagerD3D11::PrecompileForFlags(u64 useFlags, std::string_view samplingSource) {
 	if (!draw_ || (vsCache_.empty() && fsCache_.empty())) {
 		return;
 	}
 	// Only when just texture sampling changes: it changes the code but not what the IDs mean. With other flags,
 	// old IDs can be ones the generators refuse.
-	const u32 codeOnlyFlags = GPU_USE_TEX_SAMPLING | GPU_USE_TEX_SAMPLING_BOUNDS;
+	const u64 codeOnlyFlags = GPU_USE_TEX_SAMPLING | GPU_USE_TEX_SAMPLING_BOUNDS;
 	if ((useFlags ^ shaderUseFlags_) & ~codeOnlyFlags) {
 		return;
 	}
 
 	// The generators read the flags and the sampling source from globals, so they're swapped in for this
 	// (on this thread, quick), and the compiles go to workers.
-	const u32 oldFlags = gstate_c.GetUseFlags();
+	const u64 oldFlags = gstate_c.GetUseFlags();
 	const bool oldFlagsChanged = gstate_c.useFlagsChanged;
 	const std::string oldSource = GetTextureSamplingShaderSource();
 	gstate_c.SetUseFlags(useFlags);

@@ -147,6 +147,7 @@ static void DestroyJitHarness() {
 	coreState = CORE_POWERDOWN;
 	currentMIPS = nullptr;
 	delete g_symbolMap;
+	g_symbolMap = nullptr;
 }
 
 bool TestJit() {
@@ -740,6 +741,7 @@ static bool TestMeCoreOn(CPUCore core) {
 		DestroyJitHarness();
 		return true;
 	}
+	MeCore::RegisterEvents();
 	MeCore::MEState *me = MeCore::g_meState;
 	EXPECT_EQ_INT(me->cpu.jit != nullptr, core != CPUCore::INTERPRETER);
 
@@ -830,6 +832,7 @@ static bool TestMeInterruptsOn(CPUCore core) {
 		DestroyJitHarness();
 		return true;
 	}
+	MeCore::RegisterEvents();
 	MeCore::MEState *me = MeCore::g_meState;
 	EXPECT_EQ_INT(me->cpu.jit != nullptr, core != CPUCore::INTERPRETER);
 
@@ -944,6 +947,7 @@ static bool TestMeWaitOn(CPUCore core) {
 		DestroyJitHarness();
 		return true;
 	}
+	MeCore::RegisterEvents();
 	MeCore::MEState *me = MeCore::g_meState;
 
 	const u32 code = 0x08900000;
@@ -1020,6 +1024,7 @@ bool TestMeDmacplus() {
 		DestroyJitHarness();
 		return true;
 	}
+	MeCore::RegisterEvents();
 	const Memory::AddressSpace *space = MeCore::g_meState->cpu.space;
 	for (u32 i = 0; i < 0x2000; i += 4)
 		space->WriteUnchecked_U32(0xA0000000 | i, 0x80000000 + i);

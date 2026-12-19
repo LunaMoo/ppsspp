@@ -271,7 +271,9 @@ void X64JitBackend::CompIR_System(IRInst inst) {
 		ApplyRoundingMode(true);
 		MovFromPC(SCRATCH1);
 		LEA(32, SCRATCH1, MDisp(SCRATCH1, 4));
-		JMP(dispatcherPCInSCRATCH1_, true);
+		MovToPC(SCRATCH1);
+		// The break may have stopped the core.
+		JMP(dispatcherCheckCoreState_, true);
 		break;
 
 	default:
@@ -434,14 +436,16 @@ void X64JitBackend::CompIR_ValidateAddress(IRInst inst) {
 	SetJumpTarget(tooHighVid);
 	SetJumpTarget(tooHighScratch);
 
-	// If we got here, something unusual and bad happened, so we'll always go back to the dispatcher.
-	// Because of that, we can avoid flushing outside this case.
+	// A bad address. Flush here only, so the report has the registers.
 	regs_.FlushAllOnSidePath();
-
-	// Ignores the return value, always returns to the dispatcher.
-	// Otherwise would need a thunk to restore regs.
 	ABI_CallFunctionACCP((const void *)&ReportBadAddress, R(SCRATCH1), alignment, isWrite, mips_);
+	// Nonzero when the core stopped. Otherwise the access was ignored, and goes ahead as with fast
+	// memory: returning to the dispatcher here would only run the block again, into the same access.
+	TEST(32, R(EAX), R(EAX));
+	FixupBranch ignored = J_CC(CC_Z, true);
 	JMP(dispatcherCheckCoreState_, true);
+	SetJumpTarget(ignored);
+	regs_.ReloadAllAfterSidePath();
 
 	for (FixupBranch &b : validJumps)
 		SetJumpTarget(b);

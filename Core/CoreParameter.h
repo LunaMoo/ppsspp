@@ -38,6 +38,9 @@ enum GPUCore : int {
 struct VSHLaunch {
 	Path vshmain;  // Host path of vshmain.prx.
 	std::vector<u8> vshmainArgs;  // What the XMB passed when it launched the game.
+	// For a disc image started from the XMB's memory stick list: what was in the drive (empty if
+	// nothing), to go back to. Otherwise, the XMB gets whatever is in the drive when the game exits.
+	std::optional<Path> previousDisc;
 };
 
 enum class FPSLimit {
@@ -92,7 +95,8 @@ struct CoreParameter {
 	bool startBreak = false;
 	std::string *collectDebugOutput = nullptr;
 	bool headLess = false;   // Try to avoid messageboxes etc
-	// Headless only: allows booting a savestate without its game, for measuring performance.
+	// Allows booting a savestate without its game, for measuring performance and debugging graphics.
+	// Only set by headless and debug builds of the app. They load the state once booted.
 	bool bootFromState = false;
 	// Headless leaves out compat settings when replaying frame dumps, unless this is set.
 	bool dumpCompat = false;

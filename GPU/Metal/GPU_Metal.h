@@ -33,7 +33,7 @@ public:
 	GPU_Metal(GraphicsContext *gfxCtx, Draw::DrawContext *draw);
 	~GPU_Metal();
 
-	u32 CheckGPUFeatures() const override;
+	u64 CheckGPUFeatures() const override;
 
 	void BeginHostFrame(const DisplayLayoutConfig &config) override;
 

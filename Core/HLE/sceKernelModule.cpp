@@ -741,6 +741,23 @@ std::vector<ModuleRange> __KernelModuleRanges() {
 	return ranges;
 }
 
+std::vector<LoadedModuleCode> __KernelLoadedModuleCode() {
+	std::vector<LoadedModuleCode> modules;
+	u32 error;
+	for (SceUID moduleId : loadedModules) {
+		const PSPModule *module = kernelObjects.Get<PSPModule>(moduleId, error);
+		if (!module || module->isFake || module->textStart == 0 || module->textEnd < module->textStart) {
+			continue;
+		}
+		// textEnd is the last instruction.
+		modules.push_back({ std::string(module->nm.name, strnlen(module->nm.name, sizeof(module->nm.name))), module->textStart, module->textEnd + 4 - module->textStart });
+	}
+	std::sort(modules.begin(), modules.end(), [](const LoadedModuleCode &a, const LoadedModuleCode &b) {
+		return a.address < b.address;
+	});
+	return modules;
+}
+
 void __KernelModuleDoState(PointerWrap &p) {
 	auto s = p.Section("sceKernelModule", 1, 8);
 	if (!s)
@@ -1391,6 +1408,12 @@ static bool KernelImportModuleFuncs(PSPModule *module, u32 *firstImportStubAddr,
 			// Note: the whole array has to be valid, not just the first word - numFuncs comes from the module.
 			if (!Memory::IsValidRange(entry->nidData, entry->numFuncs * sizeof(u32))) {
 				ERROR_LOG_REPORT(Log::Loader, "Crazy nidData address %08x (%d funcs), skipping entire module", entry->nidData, entry->numFuncs);
+				needReport = true;
+				continue;
+			}
+			// The stubs get written to, 8 bytes per function.
+			if ((entry->firstSymAddr & 3) != 0 || !Memory::IsValidRange(entry->firstSymAddr, entry->numFuncs * 8)) {
+				ERROR_LOG_REPORT(Log::Loader, "Crazy stub address %08x (%d funcs), skipping entire module", entry->firstSymAddr, entry->numFuncs);
 				needReport = true;
 				continue;
 			}
@@ -2472,13 +2495,14 @@ static PSPModule *__KernelLoadELFFromPtr(const u8 *ptr, size_t elfSize, u32 load
 		std::vector<SectionID> codeSections = reader.GetCodeSections();
 		for (SectionID id : codeSections) {
 			const u32 start = reader.GetSectionAddr(id);
-			// Note: scan end is inclusive.
-			const u32 end = start + reader.GetSectionSize(id) - 4;
-			const u32 len = end + 4 - start;
+			// The size comes from the module and isn't always a multiple of 4, which ScanForFunctions asserts on.
+			const u32 len = reader.GetSectionSize(id) & ~3;
 			if (len == 0) {
 				// Seen in WWE: Smackdown vs Raw 2009. See #17435.
 				continue;
 			}
+			// Note: scan end is inclusive.
+			const u32 end = start + len - 4;
 			if (!Memory::IsValid4AlignedRange(start, len)) {
 				ERROR_LOG(Log::Loader, "Bad section %08x (len %08x) of section %d", start, len, id);
 				continue;
@@ -2823,14 +2847,14 @@ bool KernelModuleIsLoaded(std::string_view name) {
 	return false;
 }
 
-SceUID KernelLoadModule(const std::string &filename, std::string *error_string, bool fromTop) {
+SceUID KernelLoadModule(const std::string &filename, std::string *error_string, bool fromTop, u32 loadAddress) {
 	std::vector<uint8_t> buffer;
 	if (pspFileSystem.ReadEntireFile(filename, buffer) < 0)
 		return SCE_KERNEL_ERROR_NOFILE;
 
 	u32 error = SCE_KERNEL_ERROR_ILLEGAL_OBJECT;
 	u32 magic;
-	PSPModule *module = __KernelLoadELFFromPtr(buffer.data(), buffer.size(), 0, fromTop, error_string, &magic, filename, error);
+	PSPModule *module = __KernelLoadELFFromPtr(buffer.data(), buffer.size(), loadAddress, fromTop, error_string, &magic, filename, error);
 
 	if (module == nullptr)
 		return error;
@@ -3199,8 +3223,16 @@ static bool RebootFromVSHInto(const std::string &filename) {
 	};
 
 	const Path disc = __UmdGetPath();
+	const Path listedImage = pspFileSystem.GetDiscImage(filename);
 	Path hostPath;
-	if (filename == "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN" || filename == "disc0:/PSP_GAME/SYSDIR/BOOT.BIN") {
+	if (!listedImage.empty()) {
+		// A disc image that we put in the game list, see DiscImageMemstickFileSystem.
+		BootRequest request;
+		request.fileToStart = listedImage;
+		request.launchedFromVSH = VSHLaunch{ PSP_CoreParameter().fileToStart, g_vshmainArgs, disc };
+		PSP_RequestBoot(request);
+		return true;
+	} else if (filename == "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN" || filename == "disc0:/PSP_GAME/SYSDIR/BOOT.BIN") {
 		if (isExecutable("disc0:/PSP_GAME/SYSDIR/EBOOT.BIN") || isExecutable("disc0:/PSP_GAME/SYSDIR/BOOT.BIN")) {
 			hostPath = disc;
 		}
@@ -3308,6 +3340,15 @@ static std::vector<u8> VshmainReturnArgs(const std::vector<u8> &launchArgs) {
 	return args;
 }
 
+// What goes in the drive when the XMB comes back.
+static Path DiscForReturnToVSH() {
+	const std::optional<VSHLaunch> &launchedFromVSH = PSP_CoreParameter().launchedFromVSH;
+	if (launchedFromVSH && launchedFromVSH->previousDisc) {
+		return *launchedFromVSH->previousDisc;
+	}
+	return __UmdGetPath();
+}
+
 // For a game the XMB booted, or loaded in place under its own session: the boot that takes it back
 // to the XMB. False otherwise (or for the XMB itself, or the PS1 emulator, which has its own HOME menu
 // with its own way out).
@@ -3326,7 +3367,7 @@ static bool GetExitToVSHRequest(BootRequest *request) {
 	} else {
 		return false;
 	}
-	request->mountIso = __UmdGetPath();
+	request->mountIso = DiscForReturnToVSH();
 	return true;
 }
 
@@ -3352,7 +3393,7 @@ bool __KernelExitToVSH(MIPSState *mips) {
 	if (launchedFromVSH) {
 		BootRequest request;
 		request.fileToStart = launchedFromVSH->vshmain;
-		request.mountIso = __UmdGetPath();
+		request.mountIso = DiscForReturnToVSH();
 		request.vshmainArgs = VshmainReturnArgs(launchedFromVSH->vshmainArgs);
 		PSP_RequestBoot(request);
 		__KernelSwitchOffThread("back to the XMB");

@@ -527,7 +527,8 @@ static u32 sceMpegCreate(u32 mpegAddr, u32 dataPtr, u32 size, u32 ringbufferAddr
 		return hleLogError(Log::Mpeg, SCE_MPEG_ERROR_IN_INTERRUPT, "in interrupt");
 	}
 
-	if (!Memory::IsValidAddress(mpegAddr)) {
+	// The handle written below starts at dataPtr + 0x30 and is 24 bytes.
+	if (!Memory::IsValidRange(mpegAddr, 4) || !Memory::IsValidRange(dataPtr, 0x30 + 24)) {
 		return hleLogWarning(Log::Mpeg, -1, "invalid addresses");
 	}
 
@@ -919,11 +920,14 @@ public:
 #ifndef AV_INPUT_BUFFER_PADDING_SIZE
 #define AV_INPUT_BUFFER_PADDING_SIZE FF_INPUT_BUFFER_PADDING_SIZE
 #endif
+	// ffmpeg reads up to AV_INPUT_BUFFER_PADDING_SIZE bytes past the end of a packet, so the padding goes after
+	// the data without being counted in size.
 	void addpadding(){
 		u8* str = new u8[size + AV_INPUT_BUFFER_PADDING_SIZE];
-		memcpy(str, stream, size);
+		if (size) {
+			memcpy(str, stream, size);
+		}
 		memset(str + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
-		size += AV_INPUT_BUFFER_PADDING_SIZE;
 		delete[] stream;
 		stream = str;
 	}

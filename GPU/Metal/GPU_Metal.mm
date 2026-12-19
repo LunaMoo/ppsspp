@@ -75,12 +75,12 @@ namespace {
 
 // Increase when the stored keys change meaning (MetalPipelineKey, the shader IDs, the formats).
 constexpr uint32_t METAL_CACHE_MAGIC = 0x4C54534D;  // "MSTL"
-constexpr uint32_t METAL_CACHE_VERSION = 3;
+constexpr uint32_t METAL_CACHE_VERSION = 4;
 
 struct MetalCacheHeader {
 	uint32_t magic;
 	uint32_t version;
-	uint32_t useFlags;
+	uint64_t useFlags;
 	uint32_t pipelineRecordSize;  // Catches layout changes that forgot the version.
 	int32_t numVertexShaders;
 	int32_t numFragmentShaders;
@@ -110,7 +110,7 @@ void GPU_Metal::LoadCache(const Path &filename) {
 		header.pipelineRecordSize == drawEngine_->PipelineRecordSize();
 	if (ok && header.useFlags != gstate_c.GetUseFlags()) {
 		// The IDs carry the flags they were made with, so this just means some of them won't be used.
-		WARN_LOG(Log::G3D, "Metal shader cache useFlags mismatch, %08x, expected %08x", header.useFlags, gstate_c.GetUseFlags());
+		WARN_LOG(Log::G3D, "Metal shader cache useFlags mismatch, %016llx, expected %016llx", (unsigned long long)header.useFlags, (unsigned long long)gstate_c.GetUseFlags());
 	}
 	double start = time_now_d();
 	ok = ok && shaderManagerMetal_->LoadCache(f, header.numVertexShaders, header.numFragmentShaders);
@@ -167,8 +167,8 @@ GPU_Metal::~GPU_Metal() {
 	drawEngineCommon_ = nullptr;
 }
 
-u32 GPU_Metal::CheckGPUFeatures() const {
-	u32 features = GPUCommonHW::CheckGPUFeatures();
+u64 GPU_Metal::CheckGPUFeatures() const {
+	u64 features = GPUCommonHW::CheckGPUFeatures();
 	uint32_t fmt4444 = draw_->GetDataFormatSupport(Draw::DataFormat::A4R4G4B4_UNORM_PACK16);
 	uint32_t fmt1555 = draw_->GetDataFormatSupport(Draw::DataFormat::A1R5G5B5_UNORM_PACK16);
 	uint32_t fmt565 = draw_->GetDataFormatSupport(Draw::DataFormat::R5G6B5_UNORM_PACK16);

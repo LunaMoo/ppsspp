@@ -114,7 +114,7 @@ public:
 
 	// Compiles the shaders in use as they'll be with these use flags and sampling shader, on worker threads, into
 	// the bytecode cache. Called when settings change, so the switch (on the next frame of the game) doesn't stall.
-	void PrecompileForFlags(u32 useFlags, std::string_view samplingSource);
+	void PrecompileForFlags(u64 useFlags, std::string_view samplingSource);
 
 	// TODO: Avoid copying these buffers if same as last draw, can still point to it assuming we're still in the same pushbuffer.
 	// Applies dirty changes and copies the buffer.
@@ -140,7 +140,7 @@ private:
 	int precompileTasks_ = 0;
 	bool bytecodeCacheDirty_ = false;
 	// The use flags the shaders in the caches were generated with.
-	u32 shaderUseFlags_ = 0;
+	u64 shaderUseFlags_ = 0;
 
 	ID3D11Device *device_;
 	ID3D11DeviceContext *context_;

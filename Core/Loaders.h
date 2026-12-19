@@ -200,6 +200,7 @@ struct ZArchiveContents;
 std::vector<std::string> GetZArchiveDiscIDs(const std::shared_ptr<ZArchive> &archive, const ZArchiveContents &contents);
 // The same for an image that's already open.
 bool UmdHasBootableGame(std::shared_ptr<BlockDevice> bd);
+bool UmdHasBootableGame(IFileSystem *umd);
 
 enum class ArchiveType {
 	ZIP,

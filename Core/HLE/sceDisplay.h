@@ -42,6 +42,9 @@ int __DisplayGetFramebufChanges();
 
 // Call this when resuming to avoid a small speedup burst
 void __DisplaySetWasPaused();
+// Called when the CPU starts running for a new host frame. Fast-forward skips flips until a refresh
+// interval has passed since then.
+void __DisplayStartHostFrame();
 
 // The frame rate throttling is actually aiming for right now, after fast-forward, the alternative
 // speeds, and the netplay/achievement restrictions have all had their say. 0 means unlimited.
@@ -81,7 +84,8 @@ double __DisplayGetLagSyncBehindPeak();
 void __DisplayRestartLagSyncClock();
 
 void Register_sceDisplay_driver();
-void __DisplayWaitForVblanks(const char* reason, int vblanks, bool callbacks = false);
+// The thread gets returnValue when the wait ends.
+void __DisplayWaitForVblanks(const char* reason, int vblanks, bool callbacks = false, u32 returnValue = 0);
 
 // Kinda hacky, but what can you do... we can't pass it through the jit etc.
 struct DisplayLayoutConfig;

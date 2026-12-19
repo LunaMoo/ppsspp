@@ -231,7 +231,10 @@ but a state taken while the game streams music or video, or just before it loads
 so save perf states in the middle of gameplay. Headless prints `Failed disc reads: N` at the end, counted from
 the load: opens of files on the disc and reads and seeks on dropped handles. A state that keeps it at 0, or close,
 measures the game as it really runs. Only states saved since the disc ID was added to them (`SaveStart` version 6)
-boot this way. The app doesn't: it refuses a `.ppst` as before. States can't be saved while running from one this
+boot this way. Debug builds of the app can do it too, for debugging the graphics of a game you don't have: pass the
+`.ppst` on the command line, drag it into the window, or pick it with File > Load with the filter set to all files. Resetting
+loads the state again. With a game already running, the state is loaded into that game as usual. Release builds
+refuse to boot a `.ppst`. States can't be saved while running from one this
 way (`--save-state` is refused): without the disc the game isn't in a state worth keeping.
 
 `Tools/headless_bench.py` takes such states as games (`--game some.ppst`, or `--state-dir DIR` for every `.ppst`
@@ -268,6 +271,12 @@ first: on battery (or in macOS low power mode) the clock speed varies and the nu
 anything else that uses the CPU, including a forgotten `usbhostfs_pc`, which can spin a core indefinitely. A run
 that exits with an error, misses `TIMEOUT (emulated)` or doesn't load its savestate stops the tool rather than
 passing as a fast run.
+
+Headless finds `assets/` (and in it `compat.ini`) next to its executable or up to four directories above it.
+A binary copied somewhere else, to keep a baseline build, runs every game without its compat flags:
+Motorstorm took three times as long that way, and a whole 1.20.4 comparison came out wrong. Both
+`headless_bench.py` and `dump_compare.py` refuse such a binary. Put a link to the matching build's `assets/`
+next to the copy.
 
 To measure the CPU emulation alone, use `--graphics=null` (headless only, `GPU/Null/GPU_Null.cpp`). It runs
 display lists, bounding boxes, matrix loads and block transfers, moves the vertex and index pointers past

@@ -144,7 +144,8 @@ void BaseUpdateUniforms(UB_VS_FS_Base *ub, uint64_t dirtyUniforms, bool useBuffe
 	}
 
 	if (dirtyUniforms & DIRTY_PROJMATRIX) {
-		CopyMatrix4x4(ub->proj, gstate.projMatrix);
+		float temp[16];
+		CopyMatrix4x4(ub->proj, GetRenderProjMatrix(temp));
 		ub->rotation = useBufferedRendering ? 0 : (float)g_display.rotation;
 	}
 
@@ -172,10 +173,6 @@ void BaseUpdateUniforms(UB_VS_FS_Base *ub, uint64_t dirtyUniforms, bool useBuffe
 		Vec4F32 vpOffset = Vec4F32::LoadF24x4(&gstate.viewportxcenter);
 		vpScale.Store(ub->vpScale);
 		vpOffset.Store(ub->vpOffset);
-		if (gstate_c.tolerantDepthEqual) {
-			// A multiple of the 1/8 the vertex shader snaps Z to, so it moves every vertex the same.
-			ub->vpOffset[2] += tolerantDepthEqualOffset;
-		}
 		ub->NaN = std::numeric_limits<float>::quiet_NaN();  // Used in the shader for range culling.
 		// The store above wrote vpOffset's fourth float too, which is the dither scale.
 		ub->ditherScale = GetDitherScale();
@@ -188,7 +185,8 @@ void BaseUpdateUniforms(UB_VS_FS_Base *ub, uint64_t dirtyUniforms, bool useBuffe
 		ConvertMatrix4x3To3x4Transposed(ub->world, gstate.worldMatrix);
 	}
 	if (dirtyUniforms & DIRTY_VIEWMATRIX) {
-		ConvertMatrix4x3To3x4Transposed(ub->view, gstate.viewMatrix);
+		float temp[12];
+		ConvertMatrix4x3To3x4Transposed(ub->view, GetRenderViewMatrix(temp));
 	}
 	if (dirtyUniforms & DIRTY_TEXMATRIX) {
 		ConvertMatrix4x3To3x4Transposed(ub->tex, gstate.tgenMatrix);

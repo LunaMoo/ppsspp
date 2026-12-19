@@ -338,8 +338,8 @@ void SystemInfoScreen::CreateDeviceInfoTab(UI::LinearLayout *deviceSpecs) {
 
 		ChoiceGroup *gpuFlags = groups->Add(new ChoiceGroup(si->T("GPU Flags")));
 
-		for (int i = 0; i < 32; i++) {
-			if (gstate_c.Use((1 << i))) {
+		for (int i = 0; i < 64; i++) {
+			if (gstate_c.Use((u64)1 << i)) {
 				gpuFlags->Add(new InfoItem(GpuUseFlagToString(i), ""));
 			}
 		}

@@ -33,6 +33,7 @@ they can't be dropped this way.)
 | `MALI_CONSTANT_LOAD_BUG` | Vulkan | ARM driver major >= 32 | ? | #15661; reportedly fixed in 40. No dump changes without it on the G57 with r54, but none is known to show the bug. Cheap |
 | `PVR_BAD_16BIT_TEXFORMATS` | Vulkan | all IMGTEC | ? | |
 | `PVR_UNUSED_DYNAMIC_UBO_OVERRUN` | Vulkan | all IMGTEC | BXM-8-256 | F1 2009 page faults |
+| `PVR_SHADER_COMPILE_RACE` | Vulkan | all IMGTEC | BXM-8-256 (driver 1.15), GE8320 (driver 1.13) | Creating pipelines and shader modules on several threads crashes libufwriter (`BILParseStream`) or makes garbage colors. 9 in 250 cold starts of a 38-pipeline dump (an ATV Offroad Fury Pro one). Still 9 in 250 with a lock around pipeline creation only, none in 500 with the same lock around shader module creation too. Costs 0.5 to 1.2 s more compile time at the start of a game with a full shader cache. Crash reports come from several Rogue GPUs as well (MT6765, MT6761, SC9863A). On a GE8320 with driver 1.13 (Galaxy A21), 5 of about 145 runs went wrong without the lock (4 slightly wrong images, 1 crash), and none of 200 with it. 1.20.4 crashes there the same way |
 | `maxCullDistances = 0` | Vulkan | all IMGTEC | BXM-8-256 | Not a bug flag, but the same kind of workaround |
 | `ADRENO_SAMPLE_SHADING_BROKEN` | Vulkan | Adreno 6xx, 7xx, 8xx and X (not Turnip) | 840 (driver 512.842.19), 650 (Quest 2, driver 819) | With MSAA, per-sample shading (on for draws that can discard) corrupts the image in small blocks: OutRun 2006's car, scenery and HUD, white speckles in Colin McRae Rally 2005's trees. Sync validation is clean and a full barrier before each pass doesn't help. The 630 (driver 415) was fine, so this may be the driver rather than the chip; the 7xx and X1-85 are unchecked. Without it, alpha-tested edges get no antialiasing within the texture |
 
@@ -63,6 +64,9 @@ out to be wrong:
 - Vulkan PowerVR: `EQUAL_DEPTH_TEST_BROKEN` and `RASTER_DEPTH_COPY_INEXACT` on Rogue only (seen on GE8320). A
   BXM-8-256 (driver 1.15) renders the dumps that show them the same without them. Older drivers (1.437, 1.473)
   call B-Series GPUs Rogue ("PowerVR Rogue BXE-4-32"), so a B, C or D-Series name rules Rogue out first.
+  EQUAL only goes wrong against depth from an earlier render pass: forcing a pass break before those draws breaks
+  Split/Second and F1 2009 on a Galaxy A21, which are fine otherwise. So the workaround, which copies the depth and
+  ends the pass, is left out once the pass has written depth. Of the 133 dumps that test EQUAL, none lost anything by it.
 
 ## Set but never read
 

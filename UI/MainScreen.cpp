@@ -148,11 +148,12 @@ static void LaunchFile(ScreenManager *screenManager, Screen *currentScreen, cons
 			if (vshPath.empty()) {
 				break;
 			}
-			std::unique_ptr<FileLoader> fileLoader(ConstructFileLoader(path));
-			if (!fileLoader || !(DetectUmdDiscType(fileLoader.get()) & PSP_UMD_TYPE_VIDEO)) {
+			// Read with the PARAM.SFO, so the disc isn't opened again here.
+			waitForParamSFO();
+			if (!(info->umdDiscType & PSP_UMD_TYPE_VIDEO)) {
 				break;
 			}
-			if (!UmdHasBootableGame(fileLoader.get())) {
+			if (!info->umdHasBootableGame) {
 				// The game is only a placeholder, so there's just the video.
 				LaunchInEmuScreen(screenManager, currentScreen, new EmuScreen(vshPath, path, false));
 				return;
@@ -343,7 +344,7 @@ public:
 
 		dc.Draw()->DrawImage(GetIconID(), bounds_.x, bounds_.y, 1.0f);
 
-		if (bounds_.w < iconImg->w + logoImg->w + 36) {
+		if (!logoImg || bounds_.w < iconImg->w + logoImg->w + 36) {
 			return;
 		}
 
@@ -376,8 +377,8 @@ public:
 
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
 		const AtlasImage *iconImg = dc.Draw()->GetAtlas()->getImage(GetIconID());
-		w = iconImg->w;
-		h = iconImg->h;
+		w = iconImg ? iconImg->w : 0.0f;
+		h = iconImg ? iconImg->h : 0.0f;
 	}
 
 	bool Touch(const TouchInput &touch) override {

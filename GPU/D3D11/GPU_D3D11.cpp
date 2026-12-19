@@ -79,7 +79,7 @@ GPU_D3D11::GPU_D3D11(GraphicsContext *gfxCtx, Draw::DrawContext *draw)
 
 GPU_D3D11::~GPU_D3D11() {}
 
-u32 GPU_D3D11::CheckGPUFeatures() const {
+u64 GPU_D3D11::CheckGPUFeatures() const {
 	// Nothing D3D11-specific, but the late features (the depth rounding compat flags) apply here too.
 	return CheckGPUFeaturesLate(GPUCommonHW::CheckGPUFeatures());
 }
@@ -108,7 +108,7 @@ void GPU_D3D11::NotifyConfigChanged() {
 	// next frame sees the change as usual.
 	const std::string oldSource = GetTextureSamplingShaderSource();
 	const bool oldFlagsChanged = gstate_c.useFlagsChanged;
-	const u32 newFlags = CheckGPUFeatures();
+	const u64 newFlags = CheckGPUFeatures();
 	const std::string newSource = GetTextureSamplingShaderSource();
 	SetTextureSamplingShaderSource(oldSource);
 	gstate_c.useFlagsChanged = oldFlagsChanged;

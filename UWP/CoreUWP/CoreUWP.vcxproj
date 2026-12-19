@@ -154,6 +154,7 @@
     <ClInclude Include="..\..\Core\FileLoaders\ZipFileLoader.h" />
     <ClInclude Include="..\..\Core\FileLoaders\ZArchiveFileLoader.h" />
     <ClInclude Include="..\..\Core\FileSystems\BlobFileSystem.h" />
+    <ClInclude Include="..\..\Core\FileSystems\DiscImageMemstickFileSystem.h" />
     <ClInclude Include="..\..\Core\FileSystems\BlockDevices.h" />
     <ClInclude Include="..\..\Core\FileSystems\CHDCompress.h" />
     <ClInclude Include="..\..\Core\FileSystems\CSOCompress.h" />
@@ -491,6 +492,7 @@
     <ClCompile Include="..\..\Core\FileLoaders\ZipFileLoader.cpp" />
     <ClCompile Include="..\..\Core\FileLoaders\ZArchiveFileLoader.cpp" />
     <ClCompile Include="..\..\Core\FileSystems\BlobFileSystem.cpp" />
+    <ClCompile Include="..\..\Core\FileSystems\DiscImageMemstickFileSystem.cpp" />
     <ClCompile Include="..\..\Core\FileSystems\BlockDevices.cpp" />
     <ClCompile Include="..\..\Core\FileSystems\CHDCompress.cpp" />
     <ClCompile Include="..\..\Core\FileSystems\CSOCompress.cpp" />

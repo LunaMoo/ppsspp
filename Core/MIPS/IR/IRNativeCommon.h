@@ -202,6 +202,9 @@ protected:
 	// Callback to log AND perform an IR interpreter inst.  Returns 0 or a PC to jump to.
 	static uint32_t DoIRInst(uint64_t inst, MIPSState *mips);
 
+	// Reports a bad address the block validated. Returns 0 when the block should go ahead with the
+	// access, nonzero when it must leave for the dispatcher (the core stopped, or nothing could step
+	// over the access).
 	static int ReportBadAddress(uint32_t addr, uint32_t alignment, uint32_t isWrite, MIPSState *mips);
 
 	void SetBlockEntry(int block_num, u32 startPC, int offset);
@@ -247,6 +250,9 @@ public:
 	const u8 *GetCodeBase() const override;
 	void GetStats(JitStats *stats) const override;
 
+	// The code space couldn't be allocated (out of address space on 32-bit), so nothing can run.
+	bool Failed() const { return failed_; }
+
 protected:
 	void Init(IRNativeBackend &backend);
 	CompileResult CompileTargetBlock(int block_num, const std::vector<IRInst> &instructions) override;
@@ -284,6 +290,7 @@ protected:
 	int64_t totalSamples_ = 0;
 
 	IRNativeBackend *backend_ = nullptr;
+	bool failed_ = false;
 	IRNativeHooks hooks_;
 };
 

@@ -378,12 +378,12 @@ enum class VulkanCacheDetectFlags {
 };
 
 #define CACHE_HEADER_MAGIC 0xff51f420 
-#define CACHE_VERSION 73
+#define CACHE_VERSION 74
 
 struct VulkanCacheHeader {
 	uint32_t magic;
 	uint32_t version;
-	uint32_t useFlags;
+	uint64_t useFlags;
 	uint32_t detectFlags;
 	int numVertexShaders;
 	int numFragmentShaders;
@@ -416,7 +416,7 @@ bool ShaderManagerVulkan::LoadCache(FILE *f) {
 	if (header.useFlags != gstate_c.GetUseFlags()) {
 		// This can simply be a result of sawExactEqualDepth_ having been flipped to true in the previous run.
 		// Let's just keep going.
-		WARN_LOG(Log::G3D, "Shader cache useFlags mismatch, %08x, expected %08x", header.useFlags, gstate_c.GetUseFlags());
+		WARN_LOG(Log::G3D, "Shader cache useFlags mismatch, %016llx, expected %016llx", (unsigned long long)header.useFlags, (unsigned long long)gstate_c.GetUseFlags());
 	} else {
 		// We're compiling shaders now, so they haven't changed anymore.
 		gstate_c.useFlagsChanged = false;

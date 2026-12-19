@@ -50,6 +50,7 @@
 #include "Core/HLE/sceDisplay.h"
 #include "Core/HLE/sceKernel.h"
 #include "Core/HLE/sceNet.h"
+#include "Core/HLE/sceNetAdhoc.h"
 #include "Core/HLE/scePower.h"
 #include "Core/HLE/sceKernelThread.h"
 #include "Core/HLE/sceKernelInterrupt.h"
@@ -177,11 +178,20 @@ static double curFrameTime;
 static double lastFrameTime;
 static double nextFrameTime;
 static int numVBlanksSinceFlip;
-// Host timestamp of the last flip we let through, for the fast-forward flip limiter in
-// __DisplayFlip. Up here with the rest of them so a boot resets it - as a static inside the
-// function it kept a timestamp from whatever ran before, and the first flip of a new game was
-// compared against it.
-static double lastFlipHostTime;
+// Host time when emulation of the current host frame started, for the fast-forward flip limiter in
+// __DisplayFlip. Reset on boot, so the first flip of a new game isn't compared against a timestamp
+// from whatever ran before.
+static double hostFrameStartTime;
+// The real time each frame took, waits for the GPU included, averaged over a window of host frames
+// (a single one is too noisy: with frames in flight, the GPU wait doesn't land in every host frame).
+constexpr double FRAME_TIME_WINDOW = 0.25;
+static double frameTimeWindowStart;
+static int frameTimeWindowFrames;
+static double frameTimePerFrame;
+// Host time the next frame may start at, to cap fast-forward speed when flips are skipped.
+static double fastForwardNextTime;
+// 2000%.
+constexpr double FAST_FORWARD_SKIP_FLIP_MAX_SPEED = 20.0;
 
 const int PSP_DISPLAY_MODE_LCD = 0;
 
@@ -374,7 +384,11 @@ void __DisplayInit() {
 	curFrameTime = 0.0;
 	nextFrameTime = 0.0;
 	lastFrameTime = 0.0;
-	lastFlipHostTime = 0.0;
+	hostFrameStartTime = 0.0;
+	frameTimeWindowStart = 0.0;
+	frameTimeWindowFrames = 0;
+	frameTimePerFrame = 0.0;
+	fastForwardNextTime = 0.0;
 
 	__KernelRegisterWaitTypeFuncs(WAITTYPE_VBLANK, __DisplayVblankBeginCallback, __DisplayVblankEndCallback);
 }
@@ -561,6 +575,18 @@ void __DisplayVblankEndCallback(SceUID threadID, SceUID prevCallbackId) {
 void __DisplaySetWasPaused() {
 	wasPaused = true;
 	ResetLagSyncWindow(time_now_d());
+}
+
+void __DisplayStartHostFrame() {
+	const double now = time_now_d();
+	if (now - frameTimeWindowStart >= FRAME_TIME_WINDOW) {
+		if (frameTimeWindowStart != 0.0) {
+			frameTimePerFrame = (now - frameTimeWindowStart) / std::max(frameTimeWindowFrames, 1);
+		}
+		frameTimeWindowStart = now;
+		frameTimeWindowFrames = 0;
+	}
+	hostFrameStartTime = now;
 }
 
 // TODO: Should return 59.997?
@@ -831,7 +857,7 @@ void hleEnterVblank(u64 userdata, int cyclesLate) {
 			vblankWaitingThreads.erase(vblankWaitingThreads.begin() + i--);
 			u32 error;
 			if (__KernelGetWaitID(threadID, WAITTYPE_VBLANK, error) == 1) {
-				__KernelResumeThreadFromWait(threadID, 0);
+				__KernelResumeThreadFromWait(threadID, __KernelGetWaitValue(threadID, error));
 				released++;
 			}
 		}
@@ -949,16 +975,37 @@ void __DisplayFlip(int cyclesLate) {
 
 	g_frameTiming.ComputePresentMode(draw, refreshRateNeedsSkip);
 
-	// Alternative to frameskip fast-forward, where we draw everything.
-	// Useful if skipping a frame breaks graphics or for checking drawing speed.
+	// Fast-forward where the present would wait for vsync: keep emulating frames without flipping until
+	// this host frame has used up one refresh interval. That's measured from when the host frame started
+	// running the CPU, not from the last flip: after a flip, a FIFO present blocks for most of an interval,
+	// and counting that let every frame flip, which held fast-forward to one emulated frame per vsync.
 	if (g_frameTiming.FastForwardNeedsSkipFlip() && (!FrameTimingThrottled() || refreshRateNeedsSkip)) {
-		double now = time_now_d();
-		if ((now - lastFlipHostTime) < 1.0f / refreshRate) {
+		if (!throttle && !PSP_CoreParameter().headLess) {
+			// Without flips to wait for, this can run hundreds of times faster than real time, which is no
+			// use to someone playing. Cap it (not in headless, which runs tests as fast as it can).
+			double now = time_now_d();
+			const double step = numVBlanksSinceFlip * timePerVblank / FAST_FORWARD_SKIP_FLIP_MAX_SPEED;
+			// Don't build up a debt to catch up on, after a slow frame or a pause.
+			fastForwardNextTime = std::max(fastForwardNextTime + step, now - step);
+			if (now < fastForwardNextTime) {
+				WaitUntil(now, fastForwardNextTime, "fast-forward-cap");
+			}
+		}
+		// At most 60 flips a second, also on faster displays. Android reports the display's 120Hz while we
+		// ask it (with setFrameRate) to present at 60, and a shorter interval left half of each one waiting
+		// in present.
+		const double flipInterval = 1.0 / std::min(refreshRate, 60.0f);
+		// Skipped frames are still drawn, so when the GPU is what limits speed, skipping flips doesn't go any
+		// faster. It only queues up several frames of GPU work, which then stalls emulation all at once:
+		// the screen updates a few times a second and the audio stutters. So if frames have recently been
+		// taking clearly longer than a flip interval each, flip every frame. When flipping every frame of a
+		// fast game, a FIFO present holds each frame to exactly one interval, which stays below this.
+		const bool slowFrames = frameTimePerFrame > flipInterval * 1.2;
+		if (!slowFrames && time_now_d() - hostFrameStartTime < flipInterval) {
 			forceNoFlip = true;
-		} else {
-			lastFlipHostTime = now;
 		}
 	}
+	frameTimeWindowFrames++;
 
 	// Setting CORE_NEXTFRAME (which Core_NextFrame does) causes a swap.
 	const bool fbReallyDirty = gpu->FramebufferReallyDirty();
@@ -1050,7 +1097,7 @@ static void hleVblankWake(u64 userdata, int cyclesLate) {
 		// Only wake it if it wasn't already released by someone else.
 		SceUID waitID = __KernelGetWaitID(threadID, WAITTYPE_VBLANK, error);
 		if (waitID == 1) {
-			__KernelResumeThreadFromWait(threadID, 0);
+			__KernelResumeThreadFromWait(threadID, __KernelGetWaitValue(threadID, error));
 			wokeThreads = true;
 		}
 	}
@@ -1134,7 +1181,7 @@ static u32 sceDisplayIsVblank() {
 	return hleLogDebug(Log::sceDisplay, DisplayIsVblank());
 }
 
-void __DisplayWaitForVblanks(const char *reason, int vblanks, bool callbacks) {
+void __DisplayWaitForVblanks(const char *reason, int vblanks, bool callbacks, u32 returnValue) {
 	// Nothing can wait in an interrupt handler or with dispatch disabled, and sceDisplaySetMode
 	// then returns 0 without waiting (pspautotests intr/waits). Gods Eater Burst calls it from its
 	// vblank handler, and the wait went to the idle thread the handler runs on. Once both idle
@@ -1155,7 +1202,7 @@ void __DisplayWaitForVblanks(const char *reason, int vblanks, bool callbacks) {
 	vblankWaitingThreads.push_back(WaitVBlankInfo(__KernelGetCurThread(), vblanks));
 	// Threads that wait again straight after a vblank take turns ~12us apart (display/vblankphase).
 	hleEatMicro(6);
-	__KernelWaitCurThread(WAITTYPE_VBLANK, 1, 0, 0, callbacks, reason);
+	__KernelWaitCurThread(WAITTYPE_VBLANK, 1, returnValue, 0, callbacks, reason);
 }
 
 static u32 sceDisplaySetMode(int displayMode, int displayWidth, int displayHeight) {
@@ -1312,7 +1359,11 @@ bool __DisplayLimitTo30FPS() {
 	switch ((FrameRateLimit30)g_Config.iLimitFrameRateTo30) {
 	case FrameRateLimit30::ALWAYS: return true;
 	case FrameRateLimit30::OFF: return false;
-	default: return PSP_CoreParameter().compat.flags().LimitFrameRateTo30;
+	default:
+	{
+		const CompatFlags &flags = PSP_CoreParameter().compat.flags();
+		return flags.LimitFrameRateTo30 || (flags.LimitFrameRateTo30InAdhoc && __NetAdhocInGroup());
+	}
 	}
 }
 
