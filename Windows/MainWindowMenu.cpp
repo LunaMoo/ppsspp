@@ -992,7 +992,7 @@ namespace MainWindow {
 			if (rc_client_raintegration_activate_menu_item(Achievements::GetClient(), LOWORD(wParam))) {
 				break;
 			}
-			MessageBox(hWnd, L"Unhandled menu item. Did you unload RAIntegration?", L"Sorry", 0);
+			MessageBox(hWnd, L"Unhandled menu item. Did you unload achievement integration?", L"Sorry", 0);
 #else
 			MessageBox(hWnd, L"Unhandled menu item. Please report a bug.", L"Sorry", 0);
 #endif

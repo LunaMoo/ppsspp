@@ -756,14 +756,14 @@ static void load_integration_callback(int result, const char *error_message, rc_
 	}
 	case RC_MISSING_VALUE:
 		// This is fine, proceeding to login.
-		g_OSD.Show(OSDType::MESSAGE_WARNING, ApplySafeSubstitutions(ac->T("RAIntegration is enabled, but %1 was not found."), RAINTEGRATION_FILENAME));
+		g_OSD.Show(OSDType::MESSAGE_WARNING, ApplySafeSubstitutions(ac->T("Achievement integration is enabled, but %1 was not found."), RAINTEGRATION_FILENAME));
 		break;
 	case RC_ABORTED:
 		// This is fine(-ish), proceeding to login.
 		g_OSD.Show(OSDType::MESSAGE_WARNING, ApplySafeSubstitutions("Wrong version of %1?", RAINTEGRATION_FILENAME));
 		break;
 	default:
-		g_OSD.Show(OSDType::MESSAGE_ERROR, StringFromFormat("RAIntegration init failed: %s", DeNull(error_message)));
+		g_OSD.Show(OSDType::MESSAGE_ERROR, StringFromFormat("Achievement integration init failed: %s", DeNull(error_message)));
 		// Bailing.
 		return;
 	}
@@ -850,8 +850,8 @@ void InitializeRAIntegration(void *windowHandle) {
 		if (!File::IsDirectoryWritable(exeDir)) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
 			ERROR_LOG(Log::Achievements, "Not loading RAIntegration, '%s' is not writable", exeDir.c_str());
-			g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("RAIntegrationNotWritable",
-				"RAIntegration needs to write next to PPSSPP.exe, which this install doesn't allow. Use the portable .zip version instead."), "", "", 10.0f);
+			g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("AchievementIntegrationNotWritable",
+				"Achievement integration needs to write next to PPSSPP.exe, which this install doesn't allow. Use the portable .zip version instead."), "", "", 10.0f);
 			// Carry on without the toolkit - plain achievements still work.
 			TryLoginByToken(true);
 			return;

@@ -992,7 +992,7 @@ std::string GetConfirmExitMessage() {
 	// If RAIntegration has dirty info, ask for confirmation.
 	if (Achievements::RAIntegrationDirty()) {
 		auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-		confirmMessage = ac->T("You have unsaved RAIntegration changes.");
+		confirmMessage = ac->T("You have unsaved achievement integration changes.");
 		confirmMessage += '\n';
 	}
 
