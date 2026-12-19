@@ -125,14 +125,6 @@ void RenderNotice(UIContext &dc, Bounds bounds, float height1, NoticeLevel level
 		if (iconID.isValid()) {
 			// Atlas icon.
 			dc.Draw()->GetAtlas()->measureImage(iconID, &iconW, &iconH);
-			if (!iconName.empty()) {
-				Bounds iconBounds = Bounds(bounds.x + m, bounds.y + m, iconW, iconH);
-				// HACK: The RA icon needs some background.
-				if (equals(iconName, "I_RETROACHIEVEMENTS_LOGO")) {
-					dc.FillRect(UI::Drawable(0x50000000), iconBounds.Expand(2.0f));
-				}
-			}
-
 			if (flags & (OSDMessageFlags::SpinLeft | OSDMessageFlags::SpinRight)) {
 				const float direction = (flags & OSDMessageFlags::SpinLeft) ? -1.5f : 1.5f;
 				dc.DrawImageRotated(iconID, bounds.x + m + iconW * 0.5f, bounds.y + m + iconW * 0.5f, 1.0f, direction * timeVal, foreGround, false);

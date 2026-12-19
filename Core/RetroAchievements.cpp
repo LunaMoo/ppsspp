@@ -223,7 +223,6 @@ constexpr double RETIRED_CLIENT_TIMEOUT = 60.0;
 // The main window, once InitializeRAIntegration has been called, so Initialize can load the DLL again.
 static void *g_raIntegrationWindow;
 #endif
-static const std::string g_RAImageID = "I_RETROACHIEVEMENTS_LOGO";
 constexpr double LOGIN_ATTEMPT_INTERVAL_S = 10.0;
 
 #define PSP_MEMORY_OFFSET 0x08000000
@@ -312,7 +311,7 @@ bool WarnUserIfHardcoreModeActive(bool isSaveStateAction, std::string_view messa
 		showMessage = ac->T("This feature is not available in Hardcore Mode");
 	}
 
-	g_OSD.Show(OSDType::MESSAGE_WARNING, showMessage, "", g_RAImageID, 3.0f);
+	g_OSD.Show(OSDType::MESSAGE_WARNING, showMessage, "", "", 3.0f);
 	return true;
 }
 
@@ -603,7 +602,7 @@ static void event_handler_callback(const rc_client_event_t *event, rc_client_t *
 		break;
 	case RC_CLIENT_EVENT_SERVER_ERROR:
 		ERROR_LOG(Log::Achievements, "Server error: %s: %s", event->server_error->api, event->server_error->error_message);
-		g_OSD.Show(OSDType::MESSAGE_ERROR, "Server error", "", g_RAImageID);
+		g_OSD.Show(OSDType::MESSAGE_ERROR, "Server error", "", "");
 		break;
 	default:
 		WARN_LOG(Log::Achievements, "Unhandled rc_client event %d, ignoring", event->type);
@@ -629,7 +628,7 @@ static void login_token_callback(int result, const char *error_message, rc_clien
 		OnAchievementsLoginStateChange();
 		if (!isInitialAttempt) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-			g_OSD.Show(OSDType::MESSAGE_SUCCESS, ac->T("Reconnected to RetroAchievements."), "", g_RAImageID);
+			g_OSD.Show(OSDType::MESSAGE_SUCCESS, ac->T("Reconnected to RetroAchievements."), "", "");
 		}
 		break;
 	}
@@ -637,7 +636,7 @@ static void login_token_callback(int result, const char *error_message, rc_clien
 	{
 		if (isInitialAttempt) {
 			auto di = GetI18NCategory(I18NCat::DIALOG);
-			g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to connect to server, check your internet connection."), "", g_RAImageID);
+			g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to connect to server, check your internet connection."), "", "");
 		}
 		break;
 	}
@@ -657,7 +656,7 @@ static void login_token_callback(int result, const char *error_message, rc_clien
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
 			char message[512];
 			snprintf(message, sizeof(message), "%d: %s", result, error_message ? error_message : "");
-			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Failed logging in to RetroAchievements"), message, g_RAImageID);
+			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Failed logging in to RetroAchievements"), message, "");
 		}
 
 		// Take some action.
@@ -852,7 +851,7 @@ void InitializeRAIntegration(void *windowHandle) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
 			ERROR_LOG(Log::Achievements, "Not loading RAIntegration, '%s' is not writable", exeDir.c_str());
 			g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("RAIntegrationNotWritable",
-				"RAIntegration needs to write next to PPSSPP.exe, which this install doesn't allow. Use the portable .zip version instead."), "", g_RAImageID, 10.0f);
+				"RAIntegration needs to write next to PPSSPP.exe, which this install doesn't allow. Use the portable .zip version instead."), "", "", 10.0f);
 			// Carry on without the toolkit - plain achievements still work.
 			TryLoginByToken(true);
 			return;
@@ -902,13 +901,13 @@ static void login_password_callback(int result, const char *error_message, rc_cl
 		g_Config.sAchievementsUserName = user->username;
 		NativeSaveSecret(RA_TOKEN_SECRET_NAME, std::string(user->token));
 		OnAchievementsLoginStateChange();
-		g_OSD.Show(OSDType::MESSAGE_SUCCESS, di->T("Logged in!"), "", g_RAImageID);
+		g_OSD.Show(OSDType::MESSAGE_SUCCESS, di->T("Logged in!"), "", "");
 		break;
 	}
 	case RC_NO_RESPONSE:
 	{
 		auto di = GetI18NCategory(I18NCat::DIALOG);
-		g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to connect to server, check your internet connection."), "", g_RAImageID);
+		g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to connect to server, check your internet connection."), "", "");
 		break;
 	}
 	case RC_INVALID_STATE:
@@ -921,7 +920,7 @@ static void login_password_callback(int result, const char *error_message, rc_cl
 	default:
 	{
 		ERROR_LOG(Log::Achievements, "Failure logging in via password: %d, %s", result, DeNull(error_message));
-		g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to log in, check your username and password."), "", g_RAImageID);
+		g_OSD.Show(OSDType::MESSAGE_WARNING, di->T("Failed to log in, check your username and password."), "", "");
 		OnAchievementsLoginStateChange();
 		break;
 	}
@@ -1077,7 +1076,7 @@ void DoState(PointerWrap &p) {
 		// Reset the runtime.
 		if (HasAchievementsOrLeaderboards()) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Save state loaded without achievement data"), "", g_RAImageID, 5.0f, "");
+			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Save state loaded without achievement data"), "", "", 5.0f, "");
 		}
 		rc_client_reset(g_rcClient);
 		return;
@@ -1139,7 +1138,7 @@ void DoState(PointerWrap &p) {
 	} else {
 		if (IsActive()) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Save state loaded without achievement data"), "", g_RAImageID, 5.0f);
+			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Save state loaded without achievement data"), "", "", 5.0f);
 		}
 		rc_client_reset(g_rcClient);
 	}
@@ -1212,7 +1211,7 @@ std::string GetGameAchievementSummary(uint32_t subsetId) {
 // Can happen two ways.
 void ShowNotLoggedInMessage() {
 	auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-	g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to connect to RetroAchievements. Achievements will not unlock."), "", g_RAImageID, 6.0f);
+	g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to connect to RetroAchievements. Achievements will not unlock."), "", "", 6.0f);
 }
 
 void identify_and_load_callback(int result, const char *error_message, rc_client_t *client, void *userdata) {
@@ -1270,7 +1269,7 @@ void identify_and_load_callback(int result, const char *error_message, rc_client
 			title += ")";
 		}
 		// The current game does not support achievements.
-		g_OSD.Show(OSDType::MESSAGE_INFO, title, ac->T("RetroAchievements are not available for this game"), g_RAImageID, 3.0f);
+		g_OSD.Show(OSDType::MESSAGE_INFO, title, ac->T("RetroAchievements are not available for this game"), "", 3.0f);
 		break;
 	}
 	case RC_NO_RESPONSE:
@@ -1280,7 +1279,7 @@ void identify_and_load_callback(int result, const char *error_message, rc_client
 	default:
 		// Other various errors.
 		ERROR_LOG(Log::Achievements, "Failed to identify/load game: %d (%s)", result, DeNull(error_message));
-		g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to identify game. Achievements will not unlock."), "", g_RAImageID,  6.0f);
+		g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to identify game. Achievements will not unlock."), "", "",  6.0f);
 		break;
 	}
 
@@ -1405,7 +1404,7 @@ void change_media_callback(int result, const char *error_message, rc_client_t *c
 	}
 	case RC_NO_GAME_LOADED:
 		// The current game does not support achievements.
-		g_OSD.Show(OSDType::MESSAGE_INFO, ac->T("RetroAchievements are not available for this game"), "", g_RAImageID, 3.0f);
+		g_OSD.Show(OSDType::MESSAGE_INFO, ac->T("RetroAchievements are not available for this game"), "", "", 3.0f);
 		break;
 	case RC_NO_RESPONSE:
 		// We lost the internet connection at some point and can't report achievements.
@@ -1414,7 +1413,7 @@ void change_media_callback(int result, const char *error_message, rc_client_t *c
 	default:
 		// Other various errors.
 		ERROR_LOG(Log::Achievements, "Failed to identify/load game: %d (%s)", result, DeNull(error_message));
-		g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to identify game. Achievements will not unlock."), "", g_RAImageID, 6.0f);
+		g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to identify game. Achievements will not unlock."), "", "", 6.0f);
 		break;
 	}
 }

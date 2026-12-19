@@ -133,7 +133,6 @@ static const ImageMeta g_uiImageIDs[] = {
 	{"I_SLIDERS", false},
 	{"I_THREE_DOTS", true},
 	{"I_INFO", false},
-	{"I_RETROACHIEVEMENTS_LOGO", false},
 	{"I_ACHIEVEMENT", false},
 	{"I_CHECKMARK", false},
 	{"I_PLAY", false},

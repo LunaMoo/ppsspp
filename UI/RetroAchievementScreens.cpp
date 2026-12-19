@@ -485,13 +485,6 @@ void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup)
 				return !g_Config.sAchievementsUserName.empty() && !password_.empty();
 			});
 		}
-		ChoiceGroup *reg = groups->Add(new ChoiceGroup());
-		Choice *regLink = reg->Add(new Choice(ac->T("Register on www.retroachievements.org")));
-		regLink->OnClick.Add([](UI::EventParams &) -> void {
-			System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://retroachievements.org/createaccount.php");
-		});
-		regLink->SetIconRight(ImageID("I_LINK_OUT"));
-		regLink->SetRoundCorners();
 	}
 
 	using namespace UI;
@@ -504,11 +497,6 @@ void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup)
 	settingsGroup->Add(new CheckBox(&g_Config.bAchievementsSoundEffects, ac->T("Sound Effects")))->SetEnabledPtr(&g_Config.bAchievementsEnable);
 
 	ChoiceGroup *linksGroup = groups->Add(new ChoiceGroup(di->T("Links")));
-	Choice *webSite = linksGroup->Add(new Choice(ac->T("RetroAchievements website")));
-	webSite->OnClick.Add([](UI::EventParams &) -> void {
-		System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://www.retroachievements.org/");
-	});
-	webSite->SetIconRight(ImageID("I_LINK_OUT"));
 	Choice *howToUse = linksGroup->Add(new Choice(ac->T("How to use RetroAchievements")));
 	howToUse->OnClick.Add([](UI::EventParams &) -> void {
 		System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://www.ppsspp.org/docs/reference/retro-achievements/");
