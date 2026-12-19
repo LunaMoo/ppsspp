@@ -2701,9 +2701,9 @@ void ImDebugger::Frame(MIPSDebugInterface *mipsDebug, GPUCommon *gpuDebug, Draw:
 	const bool allowSaveStates = !Achievements::HardcoreModeActive() && PSP_IsInited() && (!IsNetworkConnected() || g_Config.bAllowSavestateWhileConnected);
 
 	if (Achievements::HardcoreModeActive()) {
-		ImGui::Begin("RetroAchievements hardcore mode");
-		ImGui::Text("The debugger may not be used when the\nRetroAchievements hardcore mode is enabled.");
-		ImGui::Text("To use the debugger, go into Settings / Tools / RetroAchievements and disable them.");
+		ImGui::Begin("Achievements hardcore mode");
+		ImGui::Text("The debugger may not be used when the\nachievements hardcore mode is enabled.");
+		ImGui::Text("To use the debugger, go into Settings / Tools / Achievements and disable them.");
 		ImGui::End();
 		return;
 	}

@@ -428,10 +428,10 @@ static void server_call_callback(const rc_api_request_t *request,
 		std::shared_ptr<http::Request> download = g_DownloadManager.AsyncPostWithCallback(url, std::string(request->post_data), "application/x-www-form-urlencoded", http::RequestFlags::ProgressBar | http::RequestFlags::ProgressBarDelayed,
 			[clientId, callback, callback_data](http::Request &download) {
 			complete_server_call(clientId, download, callback, callback_data);
-		}, ac->T("Contacting RetroAchievements server..."));
+		}, ac->T("Contacting achievements server..."));
 	} else {
 		std::shared_ptr<http::Request> download = g_DownloadManager.StartDownload(url, Path(), http::RequestFlags::ProgressBar | http::RequestFlags::ProgressBarDelayed, nullptr,
-			ac->T("Contacting RetroAchievements server..."),
+			ac->T("Contacting achievements server..."),
 			[clientId, callback, callback_data](http::Request &download) {
 			complete_server_call(clientId, download, callback, callback_data);
 		});
@@ -628,7 +628,7 @@ static void login_token_callback(int result, const char *error_message, rc_clien
 		OnAchievementsLoginStateChange();
 		if (!isInitialAttempt) {
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-			g_OSD.Show(OSDType::MESSAGE_SUCCESS, ac->T("Reconnected to RetroAchievements."), "", "");
+			g_OSD.Show(OSDType::MESSAGE_SUCCESS, ac->T("Reconnected to the achievements server."), "", "");
 		}
 		break;
 	}
@@ -656,7 +656,7 @@ static void login_token_callback(int result, const char *error_message, rc_clien
 			auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
 			char message[512];
 			snprintf(message, sizeof(message), "%d: %s", result, error_message ? error_message : "");
-			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Failed logging in to RetroAchievements"), message, "");
+			g_OSD.Show(OSDType::MESSAGE_WARNING, ac->T("Failed to log in to the achievements server"), message, "");
 		}
 
 		// Take some action.
@@ -1211,7 +1211,7 @@ std::string GetGameAchievementSummary(uint32_t subsetId) {
 // Can happen two ways.
 void ShowNotLoggedInMessage() {
 	auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
-	g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to connect to RetroAchievements. Achievements will not unlock."), "", "", 6.0f);
+	g_OSD.Show(OSDType::MESSAGE_ERROR, ac->T("Failed to connect to the achievements server. Achievements will not unlock."), "", "", 6.0f);
 }
 
 void identify_and_load_callback(int result, const char *error_message, rc_client_t *client, void *userdata) {
@@ -1269,7 +1269,7 @@ void identify_and_load_callback(int result, const char *error_message, rc_client
 			title += ")";
 		}
 		// The current game does not support achievements.
-		g_OSD.Show(OSDType::MESSAGE_INFO, title, ac->T("RetroAchievements are not available for this game"), "", 3.0f);
+		g_OSD.Show(OSDType::MESSAGE_INFO, title, ac->T("Achievements are not available for this game"), "", 3.0f);
 		break;
 	}
 	case RC_NO_RESPONSE:
@@ -1404,7 +1404,7 @@ void change_media_callback(int result, const char *error_message, rc_client_t *c
 	}
 	case RC_NO_GAME_LOADED:
 		// The current game does not support achievements.
-		g_OSD.Show(OSDType::MESSAGE_INFO, ac->T("RetroAchievements are not available for this game"), "", "", 3.0f);
+		g_OSD.Show(OSDType::MESSAGE_INFO, ac->T("Achievements are not available for this game"), "", "", 3.0f);
 		break;
 	case RC_NO_RESPONSE:
 		// We lost the internet connection at some point and can't report achievements.

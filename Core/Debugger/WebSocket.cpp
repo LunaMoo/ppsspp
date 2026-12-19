@@ -351,7 +351,7 @@ void HandleDebuggerRequest(const http::ServerRequest &request) {
 		DebuggerRequest req(event, ws, root, &client_info);
 		auto eventFunc = eventHandlers.find(event);
 		if (eventFunc != eventHandlers.end() && Achievements::HardcoreModeActive() && !AllowedInHardcoreMode(event)) {
-			req.Fail("Not allowed in RetroAchievements hardcore mode");
+			req.Fail("Not allowed in achievements hardcore mode");
 		} else if (eventFunc != eventHandlers.end()) {
 			eventFunc->second(req);
 			if (!req.Finish()) {

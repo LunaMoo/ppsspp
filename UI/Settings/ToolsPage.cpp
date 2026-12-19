@@ -76,7 +76,7 @@ void BuildToolsSettings(SettingsPage *page) {
 
 	const bool showRetroAchievements = System_GetPropertyInt(SYSPROP_DEVICE_TYPE) != DEVICE_TYPE_VR;
 	if (showRetroAchievements) {
-		page->Choice({ I18NCat::SYSTEM, "RetroAchievements" }).OpensScreen().OnClick([host](UI::EventParams &) {
+		page->Choice({ I18NCat::ACHIEVEMENTS, "Achievements" }).OpensScreen().OnClick([host](UI::EventParams &) {
 			host->PageScreenManager()->push(new RetroAchievementsSettingsScreen(host->PageGamePath()));
 		});
 	}

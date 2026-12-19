@@ -332,7 +332,7 @@ static int FpsToPercent(int fps) {
 // an automation client.
 static bool CheckSpeedControlAllowed(DebuggerRequest &req) {
 	if (Achievements::HardcoreModeActive()) {
-		req.Fail("Speed control is not allowed in RetroAchievements hardcore mode");
+		req.Fail("Speed control is not allowed in achievements hardcore mode");
 		return false;
 	}
 	if (!NetworkAllowSpeedControl()) {

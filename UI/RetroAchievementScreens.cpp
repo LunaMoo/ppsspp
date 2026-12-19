@@ -417,11 +417,10 @@ void RetroAchievementsSettingsScreen::sendMessage(UIMessage message, const char 
 void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup) {
 	auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
 	auto di = GetI18NCategory(I18NCat::DIALOG);
-	auto sy = GetI18NCategory(I18NCat::SYSTEM);
 
 	using namespace UI;
 
-	viewGroup->Add(new PaneTitleBar(Path(), sy->T("RetroAchievements"), "/docs/reference/retro-achievements/"));
+	viewGroup->Add(new PaneTitleBar(Path(), ac->T("Achievements"), "/docs/reference/retro-achievements/"));
 
 	ChoiceGroupList *groups = viewGroup->Add(new ChoiceGroupList());
 
@@ -449,7 +448,7 @@ void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup)
 
 
 		if (Achievements::LoginProblems(&errorMessage)) {
-			groups->Add(new NoticeView(NoticeLevel::WARN, ac->T("Failed logging in to RetroAchievements"), errorMessage))->SetRoundCorners();
+			groups->Add(new NoticeView(NoticeLevel::WARN, ac->T("Failed to log in to the achievements server"), errorMessage))->SetRoundCorners();
 			ChoiceGroup *actions = groups->Add(new ChoiceGroup());
 			actions->Add(new Choice(di->T("Log out")))->OnClick.Add([](UI::EventParams &) -> void {
 				Achievements::Logout();
@@ -458,7 +457,8 @@ void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup)
 			ChoiceGroup *actions = groups->Add(new ChoiceGroup());
 			actions->Add(new Choice(di->T("Log in")))->OnClick.Add([this](UI::EventParams &) -> void {
 				auto di = GetI18NCategory(I18NCat::DIALOG);
-				std::string title = StringFromFormat("RetroAchievements: %s", di->T_cstr("Log in"));
+				auto ac = GetI18NCategory(I18NCat::ACHIEVEMENTS);
+				std::string title = StringFromFormat("%s: %s", ac->T_cstr("Achievements"), di->T_cstr("Log in"));
 				System_AskUsernamePassword(GetRequesterToken(), title, g_Config.sAchievementsUserName, [](std::string_view value, int) {
 					std::vector<std::string> parts;
 					SplitString(value, '\n', parts);
@@ -497,7 +497,7 @@ void RetroAchievementsSettingsScreen::CreateAccountTab(UI::ViewGroup *viewGroup)
 	settingsGroup->Add(new CheckBox(&g_Config.bAchievementsSoundEffects, ac->T("Sound Effects")))->SetEnabledPtr(&g_Config.bAchievementsEnable);
 
 	ChoiceGroup *linksGroup = groups->Add(new ChoiceGroup(di->T("Links")));
-	Choice *howToUse = linksGroup->Add(new Choice(ac->T("How to use RetroAchievements")));
+	Choice *howToUse = linksGroup->Add(new Choice(ac->T("How to use achievements")));
 	howToUse->OnClick.Add([](UI::EventParams &) -> void {
 		System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://www.ppsspp.org/docs/reference/retro-achievements/");
 	});
