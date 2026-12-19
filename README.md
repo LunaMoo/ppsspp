@@ -53,8 +53,7 @@ What's new in 2.0.1
   - Fixed crashes in PMP video playback ([#23367], [#23479]). Reverb is more accurate, and the same on all platforms ([#23445])
 
 - Fonts, cheats and RetroAchievements
-  - Unlike official 2.0.1, this build does not switch game fonts back to PPSSPP's own sceFont ([#23408] is reverted): every game keeps using its own copy of the real font library, which is what the games were made for. The catch is that the game's memory sits where it does on a real PSP rather than where older PPSSPP versions put it, so some cheats and RetroAchievements sets made with those versions (like in Gran Turismo) can be off
-  - Games that load the firmware's video library get as much memory for it as with PPSSPP's own version, so their memory layout matches earlier versions ([#23446])
+  - Unlike official 2.0.1, this build does not switch game fonts back to PPSSPP's own sceFont ([#23408] is reverted), and doesn't pad the firmware's video library out to the size of PPSSPP's own ([#23446] is reverted). Games use the real libraries and lay out their memory the way they do on a PSP. The catch is that this differs from older PPSSPP versions, so some cheats and RetroAchievements sets made with those (like in Gran Turismo) can be off
   - RetroAchievements fixes: homebrew PBP hashing, and hardcore mode now also blocks the WebSocket debugger ([#23335])
 
 - PSP firmware and XMB

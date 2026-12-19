@@ -111,21 +111,8 @@ struct FirmwareModule {
 	const char *moduleName;  // what the module calls itself once loaded
 };
 
-// Where the free memory at the end of a utility module's range starts, or 0 if its end is taken.
-static u32 FindFreeTail(u32 rangeStart, u32 rangeSize) {
-	if (rangeStart == 0 || rangeSize == 0) {
-		return 0;
-	}
-	const u32 last = rangeStart + rangeSize - 1;
-	if (!userMemory.IsBlockFree(last)) {
-		return 0;
-	}
-	return std::max(rangeStart, userMemory.GetBlockStartFromAddress(last));
-}
-
-// The modules go in the range at loadAddr if there is one. See LoadModuleInternal.
 // Returns false if the library ended up on our HLE after all, for want of the firmware's module.
-static bool LoadFirmwareModules(int utilityModule, const char *library, DisableHLEFlags flag, const FirmwareModule *modules, size_t count, u32 loadAddr, u32 totalSize) {
+static bool LoadFirmwareModules(int utilityModule, const char *library, DisableHLEFlags flag, const FirmwareModule *modules, size_t count) {
 	for (size_t i = 0; i < count; i++) {
 		if (KernelModuleIsLoaded(modules[i].moduleName)) {
 			DEBUG_LOG(Log::sceUtility, "%s is already loaded - not loading %s on top of it",
@@ -156,15 +143,7 @@ static bool LoadFirmwareModules(int utilityModule, const char *library, DisableH
 			return false;
 		}
 		std::string error;
-		SceUID id = -1;
-		const u32 address = FindFreeTail(loadAddr, totalSize);
-		if (address != 0) {
-			id = KernelLoadModule(modules[i].path, &error, false, address);
-		}
-		if (id < 0) {
-			// Wherever there's room, then.
-			id = KernelLoadModule(modules[i].path, &error, false);
-		}
+		SceUID id = KernelLoadModule(modules[i].path, &error, false);
 		if (id < 0) {
 			ERROR_LOG(Log::sceUtility, "Couldn't load %s: %s", modules[i].path, error.c_str());
 			return true;
@@ -211,7 +190,7 @@ static void NotifyLoadStatusMpegBase(int state, u32 loadAddr, u32 totalSize) {
 	static const FirmwareModule modules[] = {
 		{ "flash0:/kd/mpeg.prx", "sceMpeg_library" },
 	};
-	LoadFirmwareModules(0x303, "sceMpeg", DisableHLEFlags::sceMpeg, modules, ARRAY_SIZE(modules), loadAddr, totalSize);
+	LoadFirmwareModules(0x303, "sceMpeg", DisableHLEFlags::sceMpeg, modules, ARRAY_SIZE(modules));
 }
 
 // libmp3.prx imports nothing but the kernel and sceAudiocodec, which we have.
@@ -226,7 +205,7 @@ static void NotifyLoadStatusMp3(int state, u32 loadAddr, u32 totalSize) {
 	static const FirmwareModule modules[] = {
 		{ "flash0:/kd/libmp3.prx", "sceMp3_Library" },
 	};
-	LoadFirmwareModules(0x304, "sceMp3", DisableHLEFlags::sceMp3, modules, ARRAY_SIZE(modules), loadAddr, totalSize);
+	LoadFirmwareModules(0x304, "sceMp3", DisableHLEFlags::sceMp3, modules, ARRAY_SIZE(modules));
 }
 
 // libaac.prx imports the same as libmp3.prx: the kernel and sceAudiocodec.
@@ -241,7 +220,7 @@ static void NotifyLoadStatusAac(int state, u32 loadAddr, u32 totalSize) {
 	static const FirmwareModule modules[] = {
 		{ "flash0:/kd/libaac.prx", "sceAac_Library" },
 	};
-	LoadFirmwareModules(0x306, "sceAac", DisableHLEFlags::sceAac, modules, ARRAY_SIZE(modules), loadAddr, totalSize);
+	LoadFirmwareModules(0x306, "sceAac", DisableHLEFlags::sceAac, modules, ARRAY_SIZE(modules));
 }
 
 static void NotifyLoadStatusAvcodec(int state, u32 loadAddr, u32 totalSize) {
@@ -279,7 +258,7 @@ static void NotifyLoadStatusMp4(int state, u32 loadAddr, u32 totalSize) {
 		{ "flash0:/kd/mp4msv.prx", "mp4msv_module" },
 		{ "flash0:/kd/libmp4.prx", "sceMp4_library" },
 	};
-	LoadFirmwareModules(0x308, "sceMp4", DisableHLEFlags::sceMp4, modules, ARRAY_SIZE(modules), loadAddr, totalSize);
+	LoadFirmwareModules(0x308, "sceMp4", DisableHLEFlags::sceMp4, modules, ARRAY_SIZE(modules));
 }
 
 static void NotifyLoadStatusAtrac(int state, u32 loadAddr, u32 totalSize) {
@@ -299,7 +278,7 @@ static void NotifyLoadStatusAtrac(int state, u32 loadAddr, u32 totalSize) {
 			static const FirmwareModule modules[] = {
 				{ "flash0:/kd/libatrac3plus.prx", "sceATRAC3plus_Library" },
 			};
-			if (LoadFirmwareModules(0x302, "sceAtrac", DisableHLEFlags::sceAtrac, modules, ARRAY_SIZE(modules), loadAddr, totalSize)) {
+			if (LoadFirmwareModules(0x302, "sceAtrac", DisableHLEFlags::sceAtrac, modules, ARRAY_SIZE(modules))) {
 				return;
 			}
 			// Back on our HLE, which needs its memory like any other load.
@@ -1029,7 +1008,9 @@ static int LoadModuleInternal(u32 module, bool av) {
 
 	u32 allocSize = info->size;
 	const DisableHLEFlags libraryFlag = UtilityModuleLibraryFlag(module);
-	const bool useRealModule = libraryFlag != (DisableHLEFlags)0 && (GetEffectiveDisableHLEFlags() & libraryFlag);
+	if (libraryFlag != (DisableHLEFlags)0 && (GetEffectiveDisableHLEFlags() & libraryFlag)) {
+		allocSize = 0;
+	}
 
 	u32 address = 0;
 	if (allocSize != 0) {
@@ -1042,21 +1023,6 @@ static int LoadModuleInternal(u32 module, bool av) {
 			address = 0;
 			allocSize = 0;
 		}
-	}
-	if (useRealModule && address != 0) {
-		// The real module goes at the start of the block our HLE would have had, and we keep the rest of
-		// it. The real mpeg.prx is 0x3D00 bytes smaller than our block, and without this everything the
-		// game allocated afterwards moved by that much, which broke cheats and RetroAchievements.
-		userMemory.Free(address);
-		info->notify(1, address, allocSize);
-		const u32 tail = FindFreeTail(address, allocSize);
-		if (tail != 0) {
-			address = userMemory.AllocAt(tail, address + allocSize - tail, "UtilityModule/unused");
-		} else {
-			address = 0;
-		}
-		currentlyLoadedModules[module] = address == (u32)-1 ? 0 : address;
-		return 0;
 	}
 	currentlyLoadedModules[module] = address;
 	if (info->notify) {
@@ -1690,7 +1656,7 @@ static u32 sceUtilityLoadNetModule(MIPSState *mips, u32 module) {
 			static const FirmwareModule modules[] = {
 				{ "flash0:/kd/pspnet_adhoc_discover.prx", "sceNetAdhocDiscover_Library" },
 			};
-			LoadFirmwareModules(0x10002, "sceNetAdhocDiscover", DisableHLEFlags::sceNetAdhocDiscover, modules, ARRAY_SIZE(modules), 0, 0);
+			LoadFirmwareModules(0x10002, "sceNetAdhocDiscover", DisableHLEFlags::sceNetAdhocDiscover, modules, ARRAY_SIZE(modules));
 		} else {
 			mod_list.push_back("flash0:/kd/pspnet_adhoc_discover.prx");
 		}
