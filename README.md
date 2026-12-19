@@ -53,8 +53,8 @@ What's new in 2.0.1
   - Fixed crashes in PMP video playback ([#23367], [#23479]). Reverb is more accurate, and the same on all platforms ([#23445])
 
 - Fonts, cheats and RetroAchievements
-  - Game fonts are drawn by PPSSPP's own sceFont again instead of the game's copy of the real one, which moved the game's memory around. Cheats and RetroAchievements made with earlier versions (like in Gran Turismo) work again ([#23408]). The few games that need the real one still use it, and ours now picks the same fonts, and draws Korean text and text shadows like a PSP ([#23434])
-  - The same fix for games that load the firmware's video library ([#23446])
+  - Unlike official 2.0.1, this build does not switch game fonts back to PPSSPP's own sceFont ([#23408] is reverted): every game keeps using its own copy of the real font library, which is what the games were made for. The catch is that the game's memory sits where it does on a real PSP rather than where older PPSSPP versions put it, so some cheats and RetroAchievements sets made with those versions (like in Gran Turismo) can be off
+  - Games that load the firmware's video library get as much memory for it as with PPSSPP's own version, so their memory layout matches earlier versions ([#23446])
   - RetroAchievements fixes: homebrew PBP hashing, and hardcore mode now also blocks the WebSocket debugger ([#23335])
 
 - PSP firmware and XMB
@@ -920,7 +920,6 @@ See [history.md](history.md).
 [#23423]: https://github.com/hrydgard/ppsspp/issues/23423 "Vulkan: Skip the PowerVR EQUAL depth test workaround for depth from the same pass"
 [#23429]: https://github.com/hrydgard/ppsspp/issues/23429 "macOS: Modern app icons, with dark, tinted and clear variants on macOS 26"
 [#23433]: https://github.com/hrydgard/ppsspp/issues/23433 "Adhoc: Fix game mode waking a thread from an unrelated wait when it ends"
-[#23434]: https://github.com/hrydgard/ppsspp/issues/23434 "sceFont: Fix font selection, Korean glyphs and shadows, tested on a PSP"
 [#23435]: https://github.com/hrydgard/ppsspp/issues/23435 "Adhoc: Lock the speed while scanning or joining a group, not only once you are in one"
 [#23436]: https://github.com/hrydgard/ppsspp/issues/23436 "Graphics: Add 3D projection hacks (field of view scale and aspect ratio) on all backends, remove VRForce"
 [#23438]: https://github.com/hrydgard/ppsspp/issues/23438 "Fix crashes and ANRs from Play reports on v2.0 (ME event after LoadExec, 32-bit Vulkan mapping, loader checks, Android UI thread)"
