@@ -209,6 +209,7 @@ void LoadPostShaderInfo(Draw::DrawContext *draw, const std::vector<Path> &direct
 						info.previousFramesRequested = 0;
 						info.previousFrames = 0;
 					}
+					section.Get("Sampler1", &info.sampler1Pass);
 
 					if (info.parent == "Off")
 						info.parent.clear();
