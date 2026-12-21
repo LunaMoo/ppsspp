@@ -572,7 +572,14 @@ void DisplayLayoutScreen::CreateViews() {
 						settingValue->SetEnabled(false);
 					} else {
 						PopupSliderChoiceFloat *settingValue = settingContainer->Add(new PopupSliderChoiceFloat(&value, setting.minValue, setting.maxValue, setting.value, ps->T(setting.name), setting.step, screenManager()));
-						settingValue->SetLiveUpdate(true);
+						if (shaderInfo->sourceResolution && i < 2) {
+							// The size of the render targets, so they have to be recreated.
+							settingValue->OnChange.Add([](EventParams &) {
+								NotifyPostChanges();
+							});
+						} else {
+							settingValue->SetLiveUpdate(true);
+						}
 						settingValue->SetHasDropShadow(false);
 						settingValue->SetEnabledFunc([=] {
 							return !g_Config.bSkipBufferEffects && !enableStereo();
