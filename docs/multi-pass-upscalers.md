@@ -155,8 +155,7 @@ All four have settings for that, shared between them:
 - **Original width** and **Original height**: the resolution the graphics were made for, if they covered the whole
   screen. A game that scales X by 3/2 and Y by 17/15 needs 480 * 2/3 = 320 and 272 * 15/17 = 240. With black bars, count
   them too: 320 pixels shown 360 wide are 480 * 320/360 = 427.
-- **Original pixels X offset** and **Y offset**: for games where the first original pixel doesn't start at the edge of the
-  screen. In parts of an original pixel. They do nothing at 480x272.
+- **Original resolution**: a list of common ones, which sets both.
 
 At 480x272, the default, the game renders at 1x as before. With any other size, it renders at the resolution in the
 settings, and the first pass reads the middle of each original pixel, where the stretching hasn't blurred it. **Set the

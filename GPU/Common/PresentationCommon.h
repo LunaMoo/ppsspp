@@ -17,9 +17,6 @@
 
 #pragma once
 
-#include <string>
-#include <vector>
-
 #include "Common/Common.h"
 #include "Common/GPU/Shader.h"
 #include "Common/System/Display.h"
@@ -236,15 +233,8 @@ protected:
 	std::vector<ShaderInfo> postShaderInfo_;
 	// For each pass, the index of the earlier pass it reads as sampler1, or -1 for the source image.
 	std::vector<int> postShaderSampler1Pass_;
-
-	// For SourceResolution shaders. The passes between the one that resamples the image and the one that draws at the
-	// output resolution have one extra pixel on each axis, so that the original pixels don't have to start at the edge.
-	enum class PassArea { FULL, TO_SOURCE, IN_SOURCE, FROM_SOURCE };
-	std::vector<PassArea> postShaderAreas_;
-	PassArea finalBlitArea_ = PassArea::FULL;
-	std::string sourceSection_;
-	int upscaleWidth_ = 0;  // Not counting the extra pixel. 0 if it's the PSP's resolution.
-	int upscaleHeight_ = 0;
+	// While building the passes: whether the previous one has the size of a SourceResolution shader.
+	bool atSourceResolution_ = false;
 	std::vector<Draw::Framebuffer *> previousFramebuffers_;
 	
 	Draw::Pipeline *stereoPipeline_ = nullptr;

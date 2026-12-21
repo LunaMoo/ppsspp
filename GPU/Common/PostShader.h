@@ -44,7 +44,7 @@ struct ShaderInfo {
 	// Use x1 rendering res + nearest screen scaling filter
 	bool isUpscalingFilter;
 	// Resamples the image to the resolution in its settings, for games that stretch lower resolution graphics to the screen.
-	// The settings have to be width, height, X offset and Y offset. In u_setting, the shader gets the image's UV rectangle.
+	// The first two settings have to be the width and height.
 	bool sourceResolution;
 	// Is used to post-process stereo-rendering to mono, like red/blue.
 	bool isStereo;

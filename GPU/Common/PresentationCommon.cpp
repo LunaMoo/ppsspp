@@ -389,24 +389,6 @@ bool PresentationCommon::UpdatePostShader(const DisplayLayoutConfig &config) {
 		postShaderSampler1Pass_.push_back(sampler1Pass);
 	}
 
-	for (const ShaderInfo *info : shaderInfo) {
-		PassArea area = PassArea::FULL;
-		int w, h;
-		if (GetPostShaderSourceSize(*info, &w, &h)) {
-			area = PassArea::TO_SOURCE;
-			sourceSection_ = info->section;
-			upscaleWidth_ = w;
-			upscaleHeight_ = h;
-			finalBlitArea_ = PassArea::FROM_SOURCE;
-		} else if (info->outputResolution && finalBlitArea_ == PassArea::FROM_SOURCE) {
-			area = PassArea::FROM_SOURCE;
-			finalBlitArea_ = PassArea::FULL;
-		} else if (finalBlitArea_ == PassArea::FROM_SOURCE) {
-			area = PassArea::IN_SOURCE;
-		}
-		postShaderAreas_.push_back(area);
-	}
-
 	bool usePreviousFrame = false;
 	bool usePreviousAtOutputResolution = false;
 	int previousFrameCount = 0;
@@ -529,14 +511,15 @@ bool PresentationCommon::BuildPostShader(const DisplayLayoutConfig &config, cons
 		if (!postShaderFramebuffers_.empty())
 			draw_->GetFramebufferDimensions(postShaderFramebuffers_.back(), &nextWidth, &nextHeight);
 
-		// postShaderFramebuffers_ has one entry per pass so far, so its size is the index of this one.
-		const PassArea area = postShaderAreas_[postShaderFramebuffers_.size()];
-		const bool nextIsSource = next && postShaderAreas_[postShaderFramebuffers_.size() + 1] == PassArea::TO_SOURCE;
-		if (area == PassArea::TO_SOURCE) {
+		int sourceWidth, sourceHeight;
+		const bool nextIsSource = next && GetPostShaderSourceSize(*next, &sourceWidth, &sourceHeight);
+		const bool isSource = GetPostShaderSourceSize(*shaderInfo, &sourceWidth, &sourceHeight);
+		atSourceResolution_ = isSource || (atSourceResolution_ && !shaderInfo->outputResolution);
+		if (isSource) {
 			// Not swapped for portrait. The image is only rotated when it's drawn to the screen.
-			nextWidth = upscaleWidth_ + 1;
-			nextHeight = upscaleHeight_ + 1;
-		} else if (next && next->isUpscalingFilter && area == PassArea::IN_SOURCE) {
+			nextWidth = sourceWidth;
+			nextHeight = sourceHeight;
+		} else if (next && next->isUpscalingFilter && atSourceResolution_) {
 			// Already at the size of the source pass.
 		} else if (next && next->isUpscalingFilter && !nextIsSource) {
 			// Force 1x for this shader, so the next can upscale.
@@ -691,7 +674,7 @@ void PresentationCommon::CreateDeviceObjects() {
 	_dbg_assert_(vdata_ == nullptr);
 
 	// TODO: Could probably just switch to DrawUP, it's supported well by all backends now.
-	vdata_ = draw_->CreateBuffer(sizeof(Vertex) * 20, BufferUsageFlag::DYNAMIC | BufferUsageFlag::VERTEXDATA);
+	vdata_ = draw_->CreateBuffer(sizeof(Vertex) * 12, BufferUsageFlag::DYNAMIC | BufferUsageFlag::VERTEXDATA);
 
 	samplerNearest_ = draw_->CreateSamplerState({ TextureFilter::NEAREST, TextureFilter::NEAREST, TextureFilter::NEAREST, 0.0f, TextureAddressMode::CLAMP_TO_EDGE, TextureAddressMode::CLAMP_TO_EDGE, TextureAddressMode::CLAMP_TO_EDGE });
 	samplerLinear_ = draw_->CreateSamplerState({ TextureFilter::LINEAR, TextureFilter::LINEAR, TextureFilter::LINEAR, 0.0f, TextureAddressMode::CLAMP_TO_EDGE, TextureAddressMode::CLAMP_TO_EDGE, TextureAddressMode::CLAMP_TO_EDGE });
@@ -773,11 +756,7 @@ void PresentationCommon::DestroyPostShader() {
 	DoReleaseVector(previousFramebuffers_);
 	postShaderInfo_.clear();
 	postShaderSampler1Pass_.clear();
-	postShaderAreas_.clear();
-	finalBlitArea_ = PassArea::FULL;
-	sourceSection_.clear();
-	upscaleWidth_ = 0;
-	upscaleHeight_ = 0;
+	atSourceResolution_ = false;
 	postShaderFBOUsage_.clear();
 }
 
@@ -937,35 +916,11 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 		finalV1 = 1.0f;
 	}
 
-	// The part of the image that the source pass covers, and the part of its output that is the image.
-	// Its first pixel starts up to one pixel before the image, the extra one makes up for that at the other end.
-	float sourceStart[2]{};
-	float sourceSize[2]{ 1.0f, 1.0f };
-	if (usePostShader && upscaleWidth_ != 0) {
-		const ShaderInfo *sourceInfo = GetPostShaderInfo(sourceSection_);
-		const int size[2]{ upscaleWidth_, upscaleHeight_ };
-		for (int i = 0; i < 2 && sourceInfo; ++i) {
-			const float offset = GetShaderSettingValue(sourceInfo, i + 2, i == 0 ? "SettingCurrentValue3" : "SettingCurrentValue4");
-			sourceStart[i] = (offset - floorf(offset) - 1.0f) / size[i];
-			sourceSize[i] = (size[i] + 1.0f) / size[i];
-		}
-	}
-	const float cropU0 = -sourceStart[0] / sourceSize[0], cropU1 = (1.0f - sourceStart[0]) / sourceSize[0];
-	const float cropV0 = -sourceStart[1] / sourceSize[1], cropV1 = (1.0f - sourceStart[1]) / sourceSize[1];
-	if (usePostShader && (isFinalAtOutputResolution ? postShaderAreas_.back() : finalBlitArea_) == PassArea::FROM_SOURCE) {
-		finalU0 = cropU0;
-		finalV0 = cropV0;
-		finalU1 = cropU1;
-		finalV1 = cropV1;
-	}
-
-	// Our vertex buffer is split into five parts, with four vertices each:
+	// Our vertex buffer is split into three parts, with four vertices each:
 	// 0-3: The final blit vertices (needs to handle cropping the input ONLY if post-processing is not enabled)
 	// 4-7: Post-processing, other passes
 	// 8-11: Post-processing, first pass (needs to handle cropping the input image, if wrong dimensions)
-	// 12-15: Post-processing, pass that samples the original pixels (see PassArea)
-	// 16-19: Post-processing, pass that reads the original pixels and covers just the image
-	Vertex verts[20] = {
+	Vertex verts[12] = {
 		{ rc_.x, rc_.y, 0, finalU0, finalV0, 0xFFFFFFFF }, // TL
 		{ rc_.x + rc_.w, rc_.y, 0, finalU1, finalV0, 0xFFFFFFFF }, // TR
 		{ rc_.x, rc_.y + rc_.h, 0, finalU0, finalV1, 0xFFFFFFFF }, // BL
@@ -1095,13 +1050,6 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 
 		PostShaderUniforms uniforms;
 		CalculatePostShaderUniforms(lastWidth, lastHeight, nextWidth, nextHeight, shaderInfo, &uniforms);
-		if (shaderInfo->sourceResolution) {
-			// Lets it stay inside the image, which might not fill the texture.
-			uniforms.setting[0] = pass == 0 ? std::min(u0, u1) : 0.0f;
-			uniforms.setting[1] = pass == 0 ? std::min(v0, v1) : 0.0f;
-			uniforms.setting[2] = pass == 0 ? std::max(u0, u1) : 1.0f;
-			uniforms.setting[3] = pass == 0 ? std::max(v0, v1) : 1.0f;
-		}
 
 		draw_->BindPipeline(postShaderPipelines_[pass]);
 		draw_->UpdateDynamicUniformBuffer(&uniforms, sizeof(uniforms));
@@ -1135,20 +1083,6 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 		verts[10] = {-1.0f, y1, 0.0f, u0, v1, 0xFFFFFFFF}; // BL
 		verts[11] = {1.0f, y1, 0.0f, u1, v1, 0xFFFFFFFF}; // BR
 
-		// And for the source resolution. Only the first pass reads the image as the game left it.
-		for (int i = 0; i < 4; i++) {
-			const Vertex &input = verts[postShaderAreas_[0] == PassArea::TO_SOURCE ? 8 : 4];
-			const Vertex &inputEnd = verts[postShaderAreas_[0] == PassArea::TO_SOURCE ? 11 : 7];
-			const bool right = (i & 1) != 0;
-			const bool bottom = (i & 2) != 0;
-			verts[12 + i] = verts[4 + i];
-			verts[12 + i].u = input.u + (inputEnd.u - input.u) * (sourceStart[0] + (right ? sourceSize[0] : 0.0f));
-			verts[12 + i].v = input.v + (inputEnd.v - input.v) * (sourceStart[1] + (bottom ? sourceSize[1] : 0.0f));
-			verts[16 + i] = verts[4 + i];
-			verts[16 + i].u = right ? cropU1 : cropU0;
-			verts[16 + i].v = bottom ? cropV1 : cropV0;
-		}
-
 		draw_->UpdateBuffer(vdata_, (const uint8_t *)verts, 0, sizeof(verts), Draw::UPDATE_DISCARD);
 
 		for (size_t i = 0; i < postShaderFramebuffers_.size(); ++i) {
@@ -1162,13 +1096,7 @@ void PresentationCommon::RunPostshaderPasses(const DisplayLayoutConfig &config, 
 			draw_->BindFramebufferAsRenderTarget(postShaderFramebuffer, {Draw::RPAction::DONT_CARE, Draw::RPAction::DONT_CARE, Draw::RPAction::DONT_CARE}, "PostShader");
 
 			// Pick vertices 8-11 for the first pass.
-			int firstVert = i == 0 ? 8 : 4;
-			if (postShaderAreas_[i] == PassArea::TO_SOURCE) {
-				firstVert = 12;
-			} else if (postShaderAreas_[i] == PassArea::FROM_SOURCE) {
-				firstVert = 16;
-			}
-			int vertOffset = (int)sizeof(Vertex) * firstVert;
+			int vertOffset = i == 0 ? (int)sizeof(Vertex) * 8 : (int)sizeof(Vertex) * 4;
 			performShaderPass(i, postShaderFramebuffer, vertOffset);
 		}
 
