@@ -43,6 +43,9 @@ struct ShaderInfo {
 	bool outputResolution;
 	// Use x1 rendering res + nearest screen scaling filter
 	bool isUpscalingFilter;
+	// Resamples the image to the resolution in its settings, for games that stretch lower resolution graphics to the screen.
+	// The settings have to be width, height, X offset and Y offset. In u_setting, the shader gets the image's UV rectangle.
+	bool sourceResolution;
 	// Is used to post-process stereo-rendering to mono, like red/blue.
 	bool isStereo;
 	// Use 2x display resolution for supersampling with blurry shaders.
@@ -157,6 +160,8 @@ void ReloadAllPostShaderInfo(Draw::DrawContext *draw);
 const ShaderInfo *GetPostShaderInfo(std::string_view name);
 std::vector<const ShaderInfo *> GetPostShaderChain(const std::string &name);
 std::vector<const ShaderInfo *> GetFullPostShadersChain(const std::vector<std::string> &names);
+// The size a SourceResolution shader is set to. Returns false if it's just the PSP's resolution.
+bool GetPostShaderSourceSize(const ShaderInfo &info, int *width, int *height);
 bool PostShaderChainRequires60FPS(const std::vector<const ShaderInfo *> &chain);
 const std::vector<ShaderInfo> &GetAllPostShaderInfo();
 
