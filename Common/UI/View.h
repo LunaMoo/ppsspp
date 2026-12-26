@@ -402,6 +402,8 @@ public:
 	virtual std::string DescribeLog() const;
 	// Accessible/searchable description.
 	virtual std::string DescribeText() const { return ""; }
+	// The current value, if DescribeText doesn't have it. Separate since search shouldn't match it.
+	virtual std::string DescribeValue() const { return ""; }
 	// Extra text that search also matches against, available even before DescribeText is (like a filename).
 	virtual std::string SearchAlias() const { return ""; }
 
@@ -817,6 +819,7 @@ public:
 	void Draw(UIContext &dc) override;
 
 	std::string DescribeText() const override;
+	std::string DescribeValue() const override;
 	void SetCentered(bool c) {
 		centered_ = c;
 	}
@@ -948,6 +951,7 @@ public:
 
 	void Draw(UIContext &dc) override;
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
+	std::string DescribeValue() const override;
 
 	void SetPasswordDisplay() {
 		passwordMasking_ = true;
@@ -1016,6 +1020,7 @@ public:
 
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string DescribeValue() const override;
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
 
@@ -1043,6 +1048,7 @@ public:
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
 	std::string DescribeText() const override;
+	std::string DescribeValue() const override;
 
 protected:
 	float HintIndent() const override { return paddingW_ * 2.0f + radioRadius_ * 2.0f; }
@@ -1065,6 +1071,8 @@ public:
 	void Draw(UIContext &dc) override;
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
+	// Open or closed, not enabled or disabled.
+	std::string DescribeValue() const override { return ""; }
 
 	Point2D GetFocusPosition(FocusMove dir) const override;
 
@@ -1280,6 +1288,8 @@ private:
 	int inputDialogToken_ = -1;
 
 	void OpenInputDialog();
+	// What's shown of the text up to a byte offset. Masked, that's one star per character, not per byte.
+	std::string TextToDisplay(int end) const;
 	// TODO: Selections
 };
 

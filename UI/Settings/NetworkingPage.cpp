@@ -39,7 +39,7 @@
 // Compound view just like the audio file choosers
 class MacAddressChooser : public UI::LinearLayout {
 public:
-	MacAddressChooser(RequesterToken token, Path gamePath, std::string *value, std::string_view title, ScreenManager *screenManager, UI::LayoutParams *layoutParams = nullptr);
+	MacAddressChooser(RequesterToken token, Path gamePath, std::string *value, std::string_view title, ScreenManager *screenManager, std::function<void()> onChanged, UI::LayoutParams *layoutParams = nullptr);
 	void Update() override {
 		UI::LinearLayout::Update();
 		// Propagate rounding flags. TODO: Figure out a more general way.
@@ -55,7 +55,7 @@ private:
 	UI::Choice *randomize_ = nullptr;
 };
 
-MacAddressChooser::MacAddressChooser(RequesterToken token, Path gamePath, std::string *value, std::string_view title, ScreenManager *screenManager, UI::LayoutParams *layoutParams) : UI::LinearLayout(ORIENT_HORIZONTAL, layoutParams) {
+MacAddressChooser::MacAddressChooser(RequesterToken token, Path gamePath, std::string *value, std::string_view title, ScreenManager *screenManager, std::function<void()> onChanged, UI::LayoutParams *layoutParams) : UI::LinearLayout(ORIENT_HORIZONTAL, layoutParams) {
 	using namespace UI;
 	SetSpacing(0.0f);
 	if (!layoutParams) {
@@ -67,11 +67,12 @@ MacAddressChooser::MacAddressChooser(RequesterToken token, Path gamePath, std::s
 	std::string initialValue = *value;
 	macInput_ = Add(new PopupTextInputChoice(token, value, title, g_Config.sMACAddress, 17, screenManager, new LinearLayoutParams(1.0f)));
 	macInput_->OnChange.Add([=](UI::EventParams &e) {
-		// Validate the chosen address, and restore to initialValue if bad.
-		if (g_Config.sMACAddress.size() != 17) {
+		// Restore to initialValue if bad. One that only has the group bit set is kept, with a notice.
+		if (!IsValidMAC(*value)) {
 			// TODO: Alert the user
 			*value = initialValue;
 		}
+		onChanged();
 	});
 	randomize_ = Add(new Choice(n->T("Randomize"), new LinearLayoutParams(WRAP_CONTENT, ITEM_HEIGHT)));
 	randomize_->OnClick.Add([=](UI::EventParams &) {
@@ -85,9 +86,10 @@ MacAddressChooser::MacAddressChooser(RequesterToken token, Path gamePath, std::s
 		auto confirmScreen = new MessagePopupScreen(
 			title,
 			combined, di->T("Yes"), di->T("No"),
-			[](bool success) {
+			[onChanged](bool success) {
 				if (success) {
 					g_Config.sMACAddress = CreateRandMAC();
+					onChanged();
 				}
 			});
 		screenManager->push(confirmScreen);
@@ -245,8 +247,18 @@ void BuildNetworkingSettings(SettingsPage *page) {
 
 	page->Header();
 	page->Custom("MAC address", [host](UI::ViewGroup *parent) -> UI::View * {
-		return parent->Add(new MacAddressChooser(host->PageRequesterToken(), host->PageGamePath(), &g_Config.sMACAddress, T(I18NCat::NETWORKING, "MAC address"), host->PageScreenManager()));
+		// Recreating the page updates the notice below.
+		return parent->Add(new MacAddressChooser(host->PageRequesterToken(), host->PageGamePath(), &g_Config.sMACAddress, T(I18NCat::NETWORKING, "MAC address"), host->PageScreenManager(), [host]() {
+			host->RecreatePageViews();
+		}));
 	});
+	if (!IsUsableMAC(g_Config.sMACAddress)) {
+		page->Custom("BadMacAddress", [](UI::ViewGroup *parent) -> UI::View * {
+			NoticeView *notice = parent->Add(new NoticeView(NoticeLevel::WARN, T(I18NCat::NETWORKING, "BadMacAddress", "Some players may not be able to connect to this MAC address. Randomize it to fix this. Some games' save files may depend on the old address."), ""));
+			notice->SetWrapText(true);
+			return notice;
+		});
+	}
 
 	page->Header("UPnP (port-forwarding)");
 	// Only togglable outside a game - sceNet latches settings like UPnPUseOriginalPort at boot,

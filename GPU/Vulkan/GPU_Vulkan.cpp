@@ -166,18 +166,17 @@ void GPU_Vulkan::SaveCache(const Path &filename) {
 		return;
 	}
 
-	FILE *f = File::OpenCFile(filename, "wb");
+	Path tempFilename;
+	FILE *f = BeginShaderCacheSave(filename, &tempFilename);
 	if (!f)
 		return;
 	shaderManagerVulkan_->SaveCache(f, &drawEngine_);
 	// WARNING: See comment in LoadCache if you are tempted to flip the second parameter to true.
 	pipelineManager_->SavePipelineCache(f, false, shaderManagerVulkan_, draw_);
-	fclose(f);
-	if (AppendShaderCacheChecksum(filename)) {
+	if (FinishShaderCacheSave(f, true, tempFilename, filename)) {
 		INFO_LOG(Log::G3D, "Saved Vulkan pipeline cache");
 	} else {
 		ERROR_LOG(Log::G3D, "Failed to write the Vulkan pipeline cache");
-		File::Delete(filename);
 	}
 
 	// And the fixed shaders the GPU compiled along the way.
@@ -401,7 +400,8 @@ void GPU_Vulkan::DeviceLost() {
 	Draw::DrawContext *draw = draw_;
 	if (draw) {
 		VulkanRenderManager *rm = (VulkanRenderManager *)draw->GetNativeObject(Draw::NativeObject::RENDER_MANAGER);
-		rm->StopThreads();
+		// pipelineManager_->DeviceLost below destroys every pipeline, so there's no point finishing the compiles.
+		rm->StopThreads(true);
 	}
 
 	if (shaderCachePath_.Valid()) {

@@ -124,6 +124,7 @@ tests_good = [
   "cpu/vfpu/matrix",
   "cpu/vfpu/vavg",
   "cpu/vfpu/exact",
+  "cpu/vfpu/signed_zero",
   "cpu/vfpu/vrot",
   "cpu/icache/icache",
   "cpu/lsu/lsu",
@@ -454,6 +455,7 @@ tests_good = [
   "threads/callbacks/refer",
   "threads/callbacks/releasewait",
   "threads/callbacks/waittypes",
+  "threads/callbacks/noncbwait",
   "threads/events/events",
   "threads/events/cancel/cancel",
   "threads/events/clear/clear",
@@ -551,7 +553,6 @@ tests_good = [
   "threads/tls/partition",
   "threads/tls/kernel/partition",
   "threads/threads/kernel/priority",
-  "gpu/ge/kernel/edramsize",
   "threads/tls/delete",
   "threads/tls/get",
   "threads/tls/free",
@@ -730,9 +731,8 @@ tests_next = [
   "cpu/vfpu/prefixes",
   "cpu/vfpu/vector",
   "cpu/vfpu/vregs",
-  "cpu/fpu/denormal",  # see docs/cpu-equivalence.md for these five
+  "cpu/fpu/denormal",  # see docs/cpu-equivalence.md for these four
   "cpu/vfpu/fcr31",
-  "cpu/vfpu/signed_zero",
   "cpu/vfpu/nan_gen",
   "cpu/vfpu/undefined",
   "audio/sceaudio/output",
@@ -751,6 +751,7 @@ tests_next = [
   "font/openmem",
   "gpu/displaylist/state",
   "gpu/ge/edramswizzle",
+  "gpu/ge/kernel/edramsize",  # recorded on a slim (4MB EDRAM)
   "gpu/primitives/indices32",
   "gpu/signals/continue",
   # Old SDK: a stall update from inside a SUSPEND handler is remembered, but not applied to the GE. See docs/sceGe.md.

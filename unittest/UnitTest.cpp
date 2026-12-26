@@ -95,6 +95,7 @@
 #include "Common/ExceptionHandlerSetup.h"
 #include "Common/Log.h"
 #include "Common/StringUtils.h"
+#include "Common/UI/ScreenManager.h"
 #include "Core/Config.h"
 #include "Core/ConfigSettings.h"
 #include "Core/ELF/ParamSFO.h"
@@ -134,6 +135,7 @@
 #include "Core/KeyMap.h"
 #include "Core/ControlMapper.h"
 #include "Core/HLE/sceCtrl.h"
+#include "Core/HLE/sceKernelThread.h"
 #include "Core/HLE/sceUsbMic.h"
 #include "Core/Util/MemStick.h"
 #include "Core/Util/StorageTest.h"
@@ -454,6 +456,26 @@ bool TestParsers() {
 	EXPECT_TRUE(mac[3] == 255);
 	EXPECT_TRUE(mac[4] == 254);
 	EXPECT_TRUE(mac[5] == 253);
+
+	// Group bit set (odd first byte): allowed, but gets a warning.
+	EXPECT_TRUE(IsValidMAC(macstr));
+	EXPECT_FALSE(IsUsableMAC(macstr));
+	EXPECT_FALSE(IsValidMAC("ff:ff:ff:ff:ff:ff"));
+	EXPECT_FALSE(IsValidMAC("00:00:00:00:00:00"));
+	EXPECT_FALSE(IsValidMAC("00:1d:0d:12:34"));
+	EXPECT_TRUE(IsValidMAC("ff:ff:ff:ff:ff:fe"));
+	EXPECT_FALSE(IsUsableMAC("ff:ff:ff:ff:ff:ff"));
+	EXPECT_FALSE(IsUsableMAC("00:00:00:00:00:00"));
+	EXPECT_FALSE(IsUsableMAC("00:1d:0d:12:34"));
+	EXPECT_TRUE(IsUsableMAC("00:1d:0d:12:34:56"));
+	EXPECT_TRUE(IsUsableMAC("fe:1d:0d:12:34:56"));
+	for (int i = 0; i < 1000; i++) {
+		std::string rand = CreateRandMAC();
+		EXPECT_TRUE(IsUsableMAC(rand));
+		ParseMacAddress(rand, mac);
+		EXPECT_EQ_INT(mac[0] & 3, 0);
+	}
+	EXPECT_TRUE(CreateRandMAC() != CreateRandMAC());
 	return true;
 }
 
@@ -742,7 +764,69 @@ static std::vector<u8> SerializerBufferWithCount(int count, size_t totalSize) {
 	return buf;
 }
 
+// Two action types, for picking a pending action's type from a savestate by its section name.
+struct SerializerTestActionA : public PSPAction {
+	static PSPAction *Create() { return new SerializerTestActionA(); }
+	void run(MipsCall &call) override {}
+	void DoState(PointerWrap &p) override {
+		auto s = p.Section("TestActionA", 1);
+		if (!s)
+			return;
+		Do(p, value);
+	}
+	u32 value = 0;
+};
+
+struct SerializerTestActionB : public PSPAction {
+	static PSPAction *Create() { return new SerializerTestActionB(); }
+	void run(MipsCall &call) override {}
+	void DoState(PointerWrap &p) override {
+		auto s = p.Section("TestActionB", 1);
+		if (!s)
+			return;
+		Do(p, value);
+	}
+	u32 value = 0;
+};
+
+static bool TestSavestateActionTypes() {
+	const int typeA = __KernelRegisterActionType(&SerializerTestActionA::Create);
+	const int typeB = __KernelRegisterActionType(&SerializerTestActionB::Create);
+
+	SerializerTestActionB saved;
+	saved.value = 1234;
+	std::vector<u8> buf;
+	EXPECT_TRUE(SerializerWrite(&buf, [&](PointerWrap &p) { saved.DoState(p); }));
+
+	// The saved type ID is the one this session numbers B with: nothing changes.
+	PSPAction *action = __KernelCreateActionForState(typeB, buf.data());
+	EXPECT_TRUE(action != nullptr && action->actionTypeID == typeB);
+	delete action;
+
+	// The saved ID is A's here, as when a version numbered the types differently: the section name picks B.
+	action = __KernelCreateActionForState(typeA, buf.data());
+	EXPECT_TRUE(action != nullptr && action->actionTypeID == typeB);
+	if (action) {
+		EXPECT_EQ_INT((int)SerializerRead(buf, [&](PointerWrap &p) { action->DoState(p); }), (int)PointerWrap::ERROR_NONE);
+		EXPECT_EQ_INT((int)((SerializerTestActionB *)action)->value, 1234);
+	}
+	delete action;
+
+	// No type has the section: the saved ID is used, as before.
+	std::vector<u8> other;
+	SerializerTestState unknown;
+	EXPECT_TRUE(SerializerWrite(&other, [&](PointerWrap &p) { unknown.DoState(p); }));
+	action = __KernelCreateActionForState(typeA, other.data());
+	EXPECT_TRUE(action != nullptr && action->actionTypeID == typeA);
+	delete action;
+	return true;
+}
+
 bool TestSerializer() {
+	if (!TestSavestateActionTypes()) {
+		return false;
+	}
+
 	// Plain values and PODs survive a measure/write/read round trip, and the measure pass agrees
 	// with the write pass about the size.
 	{
@@ -5398,6 +5482,48 @@ static bool TestStereoResamplerExcessDrop() {
 	return true;
 }
 
+namespace {
+class FakeScreen : public Screen {
+public:
+	FakeScreen(int *alive, bool popup) : alive_(alive), popup_(popup) { ++*alive_; }
+	~FakeScreen() { --*alive_; }
+	ScreenRenderFlags render(ScreenRenderMode mode) override { return ScreenRenderFlags::NONE; }
+	bool touch(const TouchInput &touch) override { return false; }
+	bool key(const KeyInput &key) override { return false; }
+	void axis(const AxisInput &axis) override {}
+	const char *tag() const override { return "Fake"; }
+	bool isTransparent() const override { return popup_; }
+private:
+	int *alive_;
+	bool popup_;
+};
+}
+
+static bool TestScreenSwitch() {
+	int screens = 0;
+	int popups = 0;
+	{
+		ScreenManager sm;
+		// At startup, what's pushed after the switch goes on top of the new screen, even a popup.
+		sm.switchScreen(new FakeScreen(&screens, false));
+		sm.push(new FakeScreen(&popups, true));
+		sm.ProcessScreenSwitches();
+		EXPECT_EQ_INT(screens, 1);
+		EXPECT_EQ_INT(popups, 1);
+
+		// A popup opened after the switch belongs to a screen that's about to be deleted.
+		Screen *next = new FakeScreen(&screens, false);
+		sm.switchScreen(next);
+		sm.push(new FakeScreen(&popups, true));
+		sm.ProcessScreenSwitches();
+		EXPECT_EQ_INT(screens, 1);
+		EXPECT_EQ_INT(popups, 0);
+		EXPECT_TRUE(sm.topScreen() == next);
+	}
+	EXPECT_EQ_INT(screens, 0);
+	return true;
+}
+
 TestItem availableTests[] = {
 #if PPSSPP_ARCH(ARM64) || PPSSPP_ARCH(AMD64) || PPSSPP_ARCH(X86)
 	TEST_ITEM(Arm64Emitter),
@@ -5459,6 +5585,7 @@ TestItem availableTests[] = {
 	TEST_ITEM(CachingFileLoader),
 	TEST_ITEM(QuickTexHash),
 	TEST_ITEM(CLZ),
+	TEST_ITEM(ScreenSwitch),
 	TEST_ITEM(MemMap),
 	TEST_ITEM(BlockShadow),
 	TEST_ITEM(ShaderGenerators),

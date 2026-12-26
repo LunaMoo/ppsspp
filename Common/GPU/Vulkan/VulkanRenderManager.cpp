@@ -293,6 +293,10 @@ public:
 
 	void Run() override {
 		for (auto &task : tasks_) {
+			if (cancel_.load()) {
+				task.pipeline->pipeline[(size_t)task.rpType]->Post(VK_NULL_HANDLE);
+				continue;
+			}
 			task.pipeline->Create(vulkan_, task.compatibleRenderPass, task.rpType, task.sampleCount, task.scheduleTime, task.countToCompile);
 		}
 		tasksInFlight_.fetch_sub(1);
@@ -306,6 +310,9 @@ public:
 	// Returns the maximum value of tasks in flight seen during the wait.
 	static int WaitForAll();
 	static std::atomic<int> tasksInFlight_;
+	// Set while shutting down: the compiles left in the queue are skipped. On PowerVR they run one at a time,
+	// and waiting for all of them has been slow enough to ANR.
+	static std::atomic<bool> cancel_;
 };
 
 int CreateMultiPipelinesTask::WaitForAll() {
@@ -321,6 +328,7 @@ int CreateMultiPipelinesTask::WaitForAll() {
 }
 
 std::atomic<int> CreateMultiPipelinesTask::tasksInFlight_;
+std::atomic<bool> CreateMultiPipelinesTask::cancel_;
 
 VulkanRenderManager::VulkanRenderManager(VulkanContext *vulkan, bool useThread, HistoryBuffer<FrameTimeData, FRAME_TIME_HISTORY_LENGTH> &frameTimeHistory)
 	: vulkan_(vulkan), queueRunner_(vulkan),
@@ -362,7 +370,12 @@ bool VulkanRenderManager::CreateBackbuffers() {
 
 	if (vulkan_->HasRealSwapchain() || vulkan_->GetPresentation()) {
 		if (!CreateSwapchainViewsAndDepth(cmdInit, &postInitBarrier_, frameDataShared_)) {
-			return false;
+			if (vulkan_->GetPresentation()) {
+				return false;
+			}
+			// Carry on without images, as if minimized. The threads have to run, and the skipped frames make us
+			// try with a new swapchain.
+			frameDataShared_.swapchainImageCount_ = 0;
 		}
 	}
 
@@ -440,6 +453,13 @@ bool VulkanRenderManager::CreateSwapchainViewsAndDepth(VkCommandBuffer cmdInit, 
 			ERROR_LOG(Log::G3D, "vkGetSwapchainImagesKHR failed");
 			return false;
 		}
+		for (VkImage image : swapchainImages) {
+			// Android gives us these for a swapchain that has been replaced or has failed to present.
+			if (image == VK_NULL_HANDLE) {
+				ERROR_LOG(Log::G3D, "vkGetSwapchainImagesKHR returned a null image");
+				return false;
+			}
+		}
 	}
 
 	for (uint32_t i = 0; i < frameDataShared.swapchainImageCount_; i++) {
@@ -500,7 +520,7 @@ void VulkanRenderManager::StartThreads() {
 }
 
 // MUST be called from emuthread!
-void VulkanRenderManager::StopThreads() {
+void VulkanRenderManager::StopThreads(bool cancelPendingCompiles) {
 	INFO_LOG(Log::G3D, "VulkanRenderManager::StopThreads");
 	// Make sure we don't have an open non-backbuffer render pass
 	FlushDeferredSingleSample();
@@ -549,7 +569,11 @@ void VulkanRenderManager::StopThreads() {
 	}
 
 	INFO_LOG(Log::G3D, "Vulkan compiler thread joined. Now wait for any straggling compile tasks. runCompileThread_ = %d", (int)runCompileThread_);
+	if (cancelPendingCompiles) {
+		CreateMultiPipelinesTask::cancel_ = true;
+	}
 	CreateMultiPipelinesTask::WaitForAll();
+	CreateMultiPipelinesTask::cancel_ = false;
 
 	{
 		std::unique_lock<std::mutex> lock(compileQueueMutex_);
@@ -2358,7 +2382,10 @@ void VulkanRenderManager::Run(VKRRenderThreadTask &task) {
 				// away from on Android or something.
 				outOfDateFrames_++;
 			} else if (res != VK_SUCCESS) {
-				_assert_msg_(false, "vkQueuePresentKHR failed! result=%s", VulkanResultToString(res));
+				// See AcquireNextImage.
+				_assert_msg_(res != VK_ERROR_DEVICE_LOST, "vkQueuePresentKHR failed! result=%s", VulkanResultToString(res));
+				ERROR_LOG(Log::G3D, "vkQueuePresentKHR failed! result=%s", VulkanResultToString(res));
+				outOfDateFrames_++;
 			} else {
 				// Success
 				outOfDateFrames_ = 0;

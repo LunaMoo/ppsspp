@@ -143,14 +143,18 @@ int PSPSaveDialog::Init(int paramAddr) {
 	Memory::Memcpy(&request, requestAddr, size);
 	Memory::Memcpy(&originalRequest, requestAddr, size);
 
-	// gameName/saveName/fileName become parts of host filesystem paths.
-	// Reject path separators and bare dot components so a crafted request
-	// can't escape the save directory (path traversal).
-	if (HasPathTraversal(StringViewFromFixedSizeField(request.gameName)) ||
-		HasPathTraversal(StringViewFromFixedSizeField(request.saveName)) ||
-		HasPathTraversal(StringViewFromFixedSizeField(request.fileName))) {
-		ERROR_LOG_REPORT(Log::sceUtility, "sceUtilitySavedataInitStart: path separator in name fields");
+	// gameName/saveName/fileName become parts of paths under ms0:/PSP/SAVEDATA. Reject ".."
+	// components so a request can't leave the save directory. Separators alone stay in the save
+	// directory, so they're allowed, but reported: it's not known yet which game requests use them.
+	const std::string_view gameName = StringViewFromFixedSizeField(request.gameName);
+	const std::string_view saveName = StringViewFromFixedSizeField(request.saveName);
+	const std::string_view fileName = StringViewFromFixedSizeField(request.fileName);
+	if (HasParentDirComponent(gameName) || HasParentDirComponent(saveName) || HasParentDirComponent(fileName)) {
+		ERROR_LOG_REPORT(Log::sceUtility, "sceUtilitySavedataInitStart: '..' in name fields: %.*s %.*s %.*s", STR_VIEW(gameName), STR_VIEW(saveName), STR_VIEW(fileName));
 		return SCE_ERROR_UTILITY_INVALID_PARAM_SIZE;
+	}
+	if (gameName.find_first_of("/\\") != std::string_view::npos || saveName.find_first_of("/\\") != std::string_view::npos || fileName.find_first_of("/\\") != std::string_view::npos) {
+		WARN_LOG_REPORT_ONCE(savedataSeparator, Log::sceUtility, "sceUtilitySavedataInitStart: path separator in name fields (mode %d): %.*s %.*s %.*s", (int)request.mode, STR_VIEW(gameName), STR_VIEW(saveName), STR_VIEW(fileName));
 	}
 
 	param.SetIgnoreTextures(IsNotVisibleAction((SceUtilitySavedataType)(u32)request.mode));
@@ -1936,6 +1940,12 @@ void PSPSaveDialog::DoState(PointerWrap &p) {
 	}
 	Do(p, requestAddr);
 	Do(p, currentSelectedSave);
+	if (p.mode == p.MODE_READ) {
+		// SetPspParam() above listed the saves again, from what's on this memory stick now. For the delete-all list,
+		// that's every save there, so fewer than when the state was saved if any were deleted since.
+		const int count = hasParam ? param.GetFilenameCount() : 0;
+		currentSelectedSave = std::clamp(currentSelectedSave, 0, std::max(0, count - 1));
+	}
 	Do(p, yesnoChoice);
 	SaveIOStatus ioStatus = ioThreadStatus;
 	if (s > 2) {

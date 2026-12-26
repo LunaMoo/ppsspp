@@ -42,7 +42,7 @@ class VulkanFragmentShader {
 public:
 	VulkanFragmentShader(const VulkanFragmentShader &) = delete;
 	VulkanFragmentShader &operator=(const VulkanFragmentShader &) = delete;
-	VulkanFragmentShader(VulkanContext *vulkan, FShaderID id, FragmentShaderFlags flags, const char *code, SPIRVCache *cache);
+	VulkanFragmentShader(VulkanContext *vulkan, FShaderID id, FragmentShaderFlags flags, const char *code);
 	~VulkanFragmentShader();
 
 	const std::string &source() const { return source_; }
@@ -67,7 +67,7 @@ class VulkanVertexShader {
 public:
 	VulkanVertexShader(const VulkanVertexShader &) = delete;
 	VulkanVertexShader &operator=(const VulkanVertexShader &) = delete;
-	VulkanVertexShader(VulkanContext *vulkan, VShaderID id, VertexShaderFlags flags, const char *code, bool useHWTransform, SPIRVCache *cache);
+	VulkanVertexShader(VulkanContext *vulkan, VShaderID id, VertexShaderFlags flags, const char *code, bool useHWTransform);
 	~VulkanVertexShader();
 
 	const std::string &source() const { return source_; }
@@ -129,9 +129,9 @@ public:
 	uint32_t PushBaseBuffer(VulkanPushPool *dest, VkBuffer *buf) const {
 		return dest->Push(&uniforms_->ub_base, BaseBufferSize(), uboAlignment_, buf);
 	}
-	// With VR, the base buffer has the VR uniforms at the end.
+	// With VR or flat stereo, the base buffer has the VR uniforms at the end.
 	static uint32_t BaseBufferSize() {
-		return gstate_c.Use(GPU_USE_VIRTUAL_REALITY) ? (uint32_t)(sizeof(UB_VS_FS_Base) + sizeof(UB_VS_VR)) : (uint32_t)sizeof(UB_VS_FS_Base);
+		return UseVRUniforms() ? (uint32_t)(sizeof(UB_VS_FS_Base) + sizeof(UB_VS_VR)) : (uint32_t)sizeof(UB_VS_FS_Base);
 	}
 	uint32_t PushLightBuffer(VulkanPushPool *dest, VkBuffer *buf) const {
 		return dest->Push(&uniforms_->ub_lights, sizeof(uniforms_->ub_lights), uboAlignment_, buf);
@@ -153,9 +153,6 @@ private:
 	VSCache vsCache_;
 
 	char *codeBuffer_;
-
-	// The SPIR-V of this game's shaders, saved with the rest of its shader cache.
-	SPIRVCache spirvCache_;
 
 	uint64_t uboAlignment_;
 

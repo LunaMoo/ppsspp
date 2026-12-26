@@ -405,6 +405,11 @@ bool CheckGLExtensions() {
 	gl_extensions.ARB_shading_language_420pack = (g_set_gl_extensions.count("GL_ARB_shading_language_420pack") != 0);
 	gl_extensions.EXT_gpu_shader4 = g_set_gl_extensions.count("GL_EXT_gpu_shader4") != 0;
 	gl_extensions.ARB_shader_bit_encoding = g_set_gl_extensions.count("GL_ARB_shader_bit_encoding") != 0;
+	if (gl_extensions.gpuVendor == GPU_VENDOR_INTEL && !gl_extensions.IsGLES && !gl_extensions.VersionGEThan(3, 3, 0)) {
+		// Intel's Windows driver for HD Graphics 2000/3000 (GL 3.1) lists the extension, but its GLSL 1.40
+		// compiler says it's not supported and then rejects floatBitsToUint and friends.
+		gl_extensions.ARB_shader_bit_encoding = false;
+	}
 	gl_extensions.NV_framebuffer_blit = g_set_gl_extensions.count("GL_NV_framebuffer_blit") != 0;
 	gl_extensions.NV_copy_image = g_set_gl_extensions.count("GL_NV_copy_image") != 0;
 	// Both need ES 3.0, so not where we treat the context as 2.0.
@@ -766,8 +771,12 @@ std::string ApplyGLSLPrelude(const std::string &source, uint32_t stage) {
 	} else if (gl_extensions.IsGLES && gl_extensions.GLES3) {
 		version = StringFromFormat("#version %d es\n", gl_extensions.GLSLVersion());
 	}
-	if (stage == GL_FRAGMENT_SHADER) {
+	// The fragment prelude only sets a default float precision. Leave it out if the shader sets its own:
+	// it would go above any #extension in the shader, which strict GLES compilers reject.
+	if (stage == GL_FRAGMENT_SHADER && source.find("precision ") == std::string::npos) {
 		temp = version + glsl_fragment_prelude + source;
+	} else if (stage == GL_FRAGMENT_SHADER) {
+		temp = version + source;
 	} else if (stage == GL_VERTEX_SHADER) {
 		temp = version + source;
 	}

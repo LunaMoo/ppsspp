@@ -68,6 +68,8 @@ inline bool CanForceBilinear(const GEState &gstate) {
 
 // The texture filtering setting (a TextureFiltering), or TEX_FILTER_AUTO for a game that needs exact filtering.
 int GetTextureFilteringSetting();
+// The same, for a texture from a framebuffer. Forced nearest doesn't apply to those.
+int GetFramebufferTextureFilteringSetting();
 
 // Above 1x, the edge pixels of a through mode draw sample between the texel centers just inside its edges and
 // the texels outside them, which the PSP never samples at 1x: the next sprite in an atlas, the unused texels

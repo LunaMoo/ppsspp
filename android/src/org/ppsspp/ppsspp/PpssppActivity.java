@@ -16,7 +16,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.ConfigurationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -137,7 +136,8 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 
 	// For accelerometer sensing.
 	// The sensor service's first call (the sensor list) has been slow enough to ANR, so everything that talks
-	// to it runs in order on this thread. The events still arrive on the main thread.
+	// to it runs in order on this thread. The events arrive here too: at game rate they kept a slow main thread busy,
+	// and some ROMs make a binder call per event.
 	private HandlerThread sensorThread;
 	private Handler sensorHandler;
 	// Only touched on sensorThread.
@@ -199,7 +199,6 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 	// Actually this is not entirely true, see the code.
 	private final ArrayList<InputDeviceState> inputPlayers = new ArrayList<>();
 
-	private PowerSaveModeReceiver mPowerSaveModeReceiver = null;
 	// The open input boxes. There can be two, if a game's OSK pops up over a UI one.
 	private final ArrayList<AlertDialog> inputDialogs = new ArrayList<>();
 	private NativeSurfaceManager surfaceManager = null;
@@ -445,18 +444,6 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 		return current.getAbsolutePath();
 	}
 
-	private boolean detectOpenGLES20() {
-		ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-		ConfigurationInfo info = am.getDeviceConfigurationInfo();
-		return info.reqGlEsVersion >= 0x20000;
-	}
-
-	private boolean detectOpenGLES30() {
-		ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-		ConfigurationInfo info = am.getDeviceConfigurationInfo();
-		return info.reqGlEsVersion >= 0x30000;
-	}
-
 	// What every activity needs for itself, not just the first one (Initialize).
 	private void initActivityServices() {
 		// detectOptimalAudioSettings() needs audioManager.
@@ -565,18 +552,6 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 		// OK, config should be initialized, we can query for screen rotation.
 		updateScreenRotation("Initialize");
 
-		// Detect OpenGL support.
-		// We don't currently use this detection for anything but good to have in the log.
-		if (!detectOpenGLES20()) {
-			Log.i(TAG, "OpenGL ES 2.0 NOT detected. Things will likely go badly.");
-		} else {
-			if (detectOpenGLES30()) {
-				Log.i(TAG, "OpenGL ES 3.0 detected.");
-			} else {
-				Log.i(TAG, "OpenGL ES 2.0 detected.");
-			}
-		}
-
 		// These are static and outlive the activity, and the system services they look up hang on to
 		// the context they came from. So don't give them the activity.
 		if (mLocationHelper == null) {
@@ -619,6 +594,10 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 			}
 		}
 	}
+
+	private static final int ORIENTATION_UNKNOWN = Integer.MIN_VALUE;
+	// What we last asked for. Only this activity sets it.
+	private int requestedOrientation = ORIENTATION_UNKNOWN;
 
 	@SuppressLint("SourceLockedOrientationActivity")
 	private void updateScreenRotation(String cause) {
@@ -664,9 +643,14 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 				break;
 		}
 
-		if (getRequestedOrientation() != nativeRotation) {
+		// getRequestedOrientation is a binder call, which has been slow enough to ANR in onResume, so only ask once.
+		if (requestedOrientation == ORIENTATION_UNKNOWN) {
+			requestedOrientation = getRequestedOrientation();
+		}
+		if (requestedOrientation != nativeRotation) {
 			Log.i(TAG, "Changing requested rotation to " + rot + " ('" + rotString + "') (" + cause + ")");
 			setRequestedOrientation(nativeRotation);
+			requestedOrientation = nativeRotation;
 		} else {
 			Log.i(TAG, "Rotation already set.");
 		}
@@ -696,9 +680,14 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 			controller.setAppearanceLightNavigationBars(false);
 		}
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-			// This tells Android to not add any automatic shadows.
-			window.setStatusBarContrastEnforced(false);
-			window.setNavigationBarContrastEnforced(true);  // we do want this on the nav bar, for now.
+			// This tells Android to not add any automatic shadows. Each change redoes the bar views (which some ROMs
+			// hook with slow calls), and this runs on every focus change, so only when needed.
+			if (window.isStatusBarContrastEnforced()) {
+				window.setStatusBarContrastEnforced(false);
+			}
+			if (!window.isNavigationBarContrastEnforced()) {
+				window.setNavigationBarContrastEnforced(true);  // we do want this on the nav bar, for now.
+			}
 		}
 
 		// setStatusBarColor makes a binder call (setTaskDescription) even when the color doesn't change,
@@ -915,9 +904,7 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 			initialized = true;
 		}
 
-		if (mPowerSaveModeReceiver == null) {
-			mPowerSaveModeReceiver = new PowerSaveModeReceiver(this);
-		}
+		PowerSaveModeReceiver.register(this);
 
 		// OK, config should be initialized, we can query for screen rotation.
 		updateScreenRotation("onCreate");
@@ -1361,10 +1348,6 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 		audioManager = null;
 
 		surfaceManager.setSurfaceView(null);
-		if (mPowerSaveModeReceiver != null) {
-			mPowerSaveModeReceiver.destroy(this);
-			mPowerSaveModeReceiver = null;
-		}
 		// Otherwise its window leaks, and its request is never answered. Dismissing answers it as cancelled.
 		for (AlertDialog dlg : new ArrayList<>(inputDialogs)) {
 			dlg.dismiss();
@@ -1428,13 +1411,13 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 		}
 		updateAudioFocus(this.audioManager, this.audioFocusChangeListener);
 		if (sensorHandler != null) {
-			final Handler mainHandler = new Handler(Looper.getMainLooper());
-			sensorHandler.post(() -> {
+			final Handler handler = sensorHandler;
+			handler.post(() -> {
 				if (mAccelerometer != null) {
-					mSensorManager.registerListener(this, mAccelerometer, SensorManager.SENSOR_DELAY_GAME, mainHandler);
+					mSensorManager.registerListener(this, mAccelerometer, SensorManager.SENSOR_DELAY_GAME, handler);
 				}
 				if (mGyroscope != null) {
-					mSensorManager.registerListener(this, mGyroscope, SensorManager.SENSOR_DELAY_GAME, mainHandler);
+					mSensorManager.registerListener(this, mGyroscope, SensorManager.SENSOR_DELAY_GAME, handler);
 				}
 			});
 		}
@@ -1604,23 +1587,28 @@ public class PpssppActivity extends AppCompatActivity implements SensorEventList
 			// Not supported on this device, we logged in init.
 			return;
 		}
+		// Each request and abandon is a binder call to the audio service, which has been slow enough to ANR, so only
+		// make them when the state changes.
 		if (NativeApp.queryConfig("audioMixWithOthers").equals("0")) {
 			// Shouldn't mix with others - take over.
-			Log.i(TAG, "Taking audio focus");
-			audioManager.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+			if (!focusChangeListener.requested) {
+				Log.i(TAG, "Taking audio focus");
+				audioManager.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+				focusChangeListener.requested = true;
+			}
 		} else {
 			// Mix with others - abandon focus so we don't kick others out.
-			Log.i(TAG, "Abandoning audio focus");
-			audioManager.abandonAudioFocus(focusChangeListener);
+			loseAudioFocus(audioManager, focusChangeListener);
 		}
 	}
 
 	// keep this static so we can call this even if we don't
 	// instantiate NativeAudioPlayer
 	public static void loseAudioFocus(AudioManager audioManager, AudioFocusChangeListener focusChangeListener) {
-		if (audioManager != null) {
+		if (audioManager != null && focusChangeListener != null && focusChangeListener.requested) {
 			Log.i(TAG, "Abandoning audio focus");
 			audioManager.abandonAudioFocus(focusChangeListener);
+			focusChangeListener.requested = false;
 		}
 	}
 

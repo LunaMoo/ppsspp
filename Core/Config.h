@@ -274,6 +274,7 @@ public:
 	bool bCompressSymbols;
 	bool bCacheFullIsoInRam;
 	bool bAutoUpgradeFirmware;
+	bool bLaunchXmbAtStartup;  // When started without a game to boot, like --vsh.
 	// The game screen's "Compress game" (UI/GamePacker.h).
 	int iPackFormat;  // GamePacker::Format: 0 = CSO, 1 = CHD, 2 = PBP
 	int iCSOPreset;  // CSOCompress::Preset: 0 = Best, 1 = PSP Compatible, 2 = Max
@@ -295,6 +296,7 @@ public:
 	int iRemoteISOShareType;
 	bool bRemoteDebuggerOnStartup;
 	bool bRemoteDebuggerLocal;
+	bool bRemoteDebuggerAnyOrigin;
 	bool bRemoteTab;
 	bool bMemStickInserted;
 	int iMemStickSizeGB;
@@ -463,6 +465,8 @@ public:
 
 	// Note that this is separate from VR stereo, though it'll share some code paths.
 	bool bStereoRendering;
+	// Percent of the default eye separation, 6.5 cm at the game's world scale.
+	float fStereoSeparation;
 	// There can only be one, unlike regular post shaders.
 	std::string sStereoToMonoShader;
 
@@ -727,6 +731,10 @@ public:
 	int iAdhocSimJitterMs;  // Up to this much more, at random (order is kept).
 	int iAdhocSimLossPercent;  // Datagrams dropped.
 
+	// The default: the list from the report server, with its monitor data. https only.
+	static constexpr const char *ADHOC_SERVER_LIST_URL = "https://report.ppsspp.org/api/v1/adhoc-servers";
+	// The same list without the monitor data, also over http. The fallback, and the old default.
+	static constexpr const char *ADHOC_SERVER_LIST_URL_STATIC = "http://metadata.ppsspp.org/adhoc-servers.json";
 	std::string sAdhocServerListUrl;
 	std::vector<std::string> vCustomAdhocServerList;
 	std::vector<std::string> vCustomAdhocServerListWithRelay;
@@ -975,6 +983,11 @@ private:
 };
 
 std::string CreateRandMAC();
+// False for an address ad hoc can't work with at all: malformed, all zero, or broadcast.
+bool IsValidMAC(const std::string &str);
+// Also false if the group bit is set (odd first byte). Ours works with it, but a PSP and PPSSPP 2.0-2.0.2 refuse
+// to send to it. Only for warnings.
+bool IsUsableMAC(const std::string &str);
 std::string DefaultProAdhocServer();
 
 // The frame rate limit for an alternative speed. Unlimited (0) and disabled (negative) stay as they are.

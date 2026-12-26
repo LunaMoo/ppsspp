@@ -780,7 +780,6 @@ enum class CacheDetectFlags {
 };
 
 #define CACHE_HEADER_MAGIC 0x83277592
-#define CACHE_VERSION 57
 
 struct CacheHeader {
 	uint32_t magic;
@@ -797,7 +796,7 @@ bool ShaderManagerGLES::LoadCacheFlags(File::IOFile &f, DrawEngineGLES *drawEngi
 	if (!f.ReadArray(&header, 1)) {
 		return false;
 	}
-	if (header.magic != CACHE_HEADER_MAGIC || header.version != CACHE_VERSION) {
+	if (header.magic != CACHE_HEADER_MAGIC || header.version != SHADER_CACHE_VERSION) {
 		return false;
 	}
 
@@ -966,14 +965,15 @@ void ShaderManagerGLES::SaveCache(const Path &filename, DrawEngineGLES *drawEngi
 	// TODO: We shouldn't save the cache if we're just running a frame dump.
 
 	INFO_LOG(Log::G3D, "Saving the shader cache to '%s'", filename.c_str());
-	FILE *f = File::OpenCFile(filename, "wb");
+	Path tempFilename;
+	FILE *f = BeginShaderCacheSave(filename, &tempFilename);
 	if (!f) {
 		// Can't save, give up for now.
 		return;
 	}
 	CacheHeader header;
 	header.magic = CACHE_HEADER_MAGIC;
-	header.version = CACHE_VERSION;
+	header.version = SHADER_CACHE_VERSION;
 	header.detectFlags = 0;
 	header.useFlags = gstate_c.GetUseFlags();
 	header.numVertexShaders = GetNumVertexShaders();
@@ -999,9 +999,7 @@ void ShaderManagerGLES::SaveCache(const Path &filename, DrawEngineGLES *drawEngi
 		fwrite(&vsid, 1, sizeof(vsid), f);
 		fwrite(&fsid, 1, sizeof(fsid), f);
 	}
-	fclose(f);
-	if (!AppendShaderCacheChecksum(filename)) {
+	if (!FinishShaderCacheSave(f, true, tempFilename, filename)) {
 		ERROR_LOG(Log::G3D, "Failed to write the shader cache");
-		File::Delete(filename);
 	}
 }

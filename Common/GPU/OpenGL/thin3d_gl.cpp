@@ -669,9 +669,15 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 
 	// Try to detect old Tegra chips by checking for sub 3.0 GL versions. Like Vivante and Broadcom,
 	// those can't handle NaN values in conditionals.
+	// Mali on ES 2.0 too (GLSL ES 1.00 doesn't require NaNs): a Mali-T830 in an ES 2.0 context turns the range
+	// culling's NaN position into a real one, and the culled triangles fan out to it across the screen (#23502).
+	// Not the Utgard Malis (400, 450, 470), which are ES 2.0 only: a Mali-450 handles the NaN, and without the
+	// culling lost Sengoku Cannon's sky and Flatout's water.
+	const bool maliUtgard = !strncmp(gl_extensions.model, "Mali-4", 6);
 	if (caps_.vendor == GPUVendor::VENDOR_VIVANTE ||
 		caps_.vendor == GPUVendor::VENDOR_BROADCOM ||
-		(caps_.vendor == GPUVendor::VENDOR_NVIDIA && !gl_extensions.VersionGEThan(3, 0, 0))) {
+		(caps_.vendor == GPUVendor::VENDOR_NVIDIA && !gl_extensions.VersionGEThan(3, 0, 0)) ||
+		(caps_.vendor == GPUVendor::VENDOR_ARM && gl_extensions.IsGLES && !gl_extensions.GLES3 && !maliUtgard)) {
 		bugs_.Infest(Bugs::BROKEN_NAN_IN_CONDITIONAL);
 	}
 
@@ -706,6 +712,10 @@ OpenGLContext::OpenGLContext(bool canChangeSwapInterval) : renderManager_(frameT
 	if (caps_.vendor == GPUVendor::VENDOR_ARM) {
 		// The same on Mali-G57: Silent Hill: Origins lost its flashlight shadows.
 		bugs_.Infest(Bugs::RASTER_DEPTH_COPY_INEXACT);
+	}
+
+	if (WindowAlphaShown()) {
+		bugs_.Infest(Bugs::WINDOW_ALPHA_SHOWN);
 	}
 
 #if PPSSPP_PLATFORM(IOS)

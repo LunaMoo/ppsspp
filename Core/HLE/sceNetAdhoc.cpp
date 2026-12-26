@@ -42,6 +42,7 @@
 #include "Common/Thread/ThreadUtil.h"
 #include "Common/TimeUtil.h"
 #include "Common/Net/HTTPRequest.h"
+#include "Common/Net/HTTPClient.h"
 
 #include "Core/MIPS/MIPSCodeUtils.h"
 #include "Core/Util/PortManager.h"
@@ -61,6 +62,7 @@
 #include "Core/HLE/sceKernelModule.h"
 #include "Core/HLE/sceKernelInterrupt.h"
 #include "Core/HLE/sceNetAdhoc.h"
+#include "Core/HLE/sceNetAdhocMatching.h"
 #include "Core/HLE/AdhocTransport.h"
 #include "Core/HLE/sceNet.h"
 #include "Core/HLE/proAdhocServer.h"
@@ -197,6 +199,11 @@ static bool ParseServerListEntriesJSON(std::string_view json) {
 	const JsonGet root = reader.root();
 
 	const JsonNode *servers = root.getArray("servers");
+	if (!servers) {
+		// Like an error object from the report server.
+		ERROR_LOG(Log::IO, "No servers in the adhoc server list JSON");
+		return false;
+	}
 
 	std::vector<AdhocServerListEntry> newList;
 
@@ -223,6 +230,23 @@ static bool ParseServerListEntriesJSON(std::string_view json) {
 		}
 		entry.statusXmlUrl = server.getStringOr("status_xml", "");
 		entry.statusWebUrl = server.getStringOr("status_web", "");
+
+		const JsonGet monitor = server.getDict("monitor");
+		if (monitor) {
+			const std::string_view status = monitor.getStringOr("status", "");
+			if (status == "up") {
+				entry.status = AdhocServerStatus::Up;
+			} else if (status == "partial") {
+				entry.status = AdhocServerStatus::Partial;
+			} else if (status == "down") {
+				entry.status = AdhocServerStatus::Down;
+			}
+			// Null fields aren't numbers, so they get the defaults.
+			entry.players = monitor.getInt("players", -1);
+			entry.uptime24h = (float)monitor.getFloat("uptime_24h", -1.0);
+			entry.uptime7d = (float)monitor.getFloat("uptime_7d", -1.0);
+			entry.lastUp = monitor.getStringOr("last_up", "");
+		}
 
 		if (entry.host.empty()) {
 			// Skipping invalid entry.
@@ -253,6 +277,37 @@ static void LoadFallbackServerList() {
 	g_serverListLoaded = true;
 }
 
+// The report server's list is https only (plain http gets redirected), so without https, use the
+// static list, which has the same servers without the monitor data.
+static std::string GetServerListUrl() {
+	const std::string &url = g_Config.sAdhocServerListUrl;
+	if (url == Config::ADHOC_SERVER_LIST_URL && !System_GetPropertyBool(SYSPROP_SUPPORTS_HTTPS)) {
+		return Config::ADHOC_SERVER_LIST_URL_STATIC;
+	}
+	return http::RemoveHttpsIfNeeded(url);
+}
+
+// If the download fails, or doesn't parse, tries the static list, then the one in assets.
+static void DownloadServerList(const std::string &url) {
+	const bool lastTry = url == Config::ADHOC_SERVER_LIST_URL_STATIC;
+	g_DownloadManager.StartDownload(url, Path(), http::RequestFlags::Cached15Min, nullptr, "adhoc-servers", [url, lastTry](http::Request &request) {
+		if (!request.Failed()) {
+			std::string json;
+			request.buffer().TakeAll(&json);
+			if (ParseServerListEntriesJSON(std::string_view(json.data(), json.size()))) {
+				INFO_LOG(Log::sceNet, "Successfully downloaded adhoc server list from %s", url.c_str());
+				return;
+			}
+		}
+		ERROR_LOG(Log::sceNet, "Failed to download adhoc server list from %s, falling back.", url.c_str());
+		if (lastTry) {
+			LoadFallbackServerList();
+		} else {
+			DownloadServerList(Config::ADHOC_SERVER_LIST_URL_STATIC);
+		}
+	});
+}
+
 void AdhocLoadServerList(AdhocLoadListMode loadMode) {
 	if (loadMode == AdhocLoadListMode::CacheOnlySync) {
 		std::lock_guard<std::mutex> guard(g_proAdhocServerListMutex);
@@ -265,36 +320,22 @@ void AdhocLoadServerList(AdhocLoadListMode loadMode) {
 	// There's currently no file:// support, as far as I remember.
 
 	if (startsWith(g_Config.sAdhocServerListUrl, "http")) {
+		const std::string url = GetServerListUrl();
 		if (loadMode == AdhocLoadListMode::CacheOnlySync) {
-			std::string json;
-			if (g_DownloadManager.ReadFileFromCache(g_Config.sAdhocServerListUrl, &json)) {
-				if (ParseServerListEntriesJSON(std::string_view(json.data(), json.size()))) {
+			// The static list's cache is from a time the other one failed.
+			for (const std::string &cachedUrl : { url, std::string(Config::ADHOC_SERVER_LIST_URL_STATIC) }) {
+				std::string json;
+				if (g_DownloadManager.ReadFileFromCache(cachedUrl, &json) && ParseServerListEntriesJSON(std::string_view(json.data(), json.size()))) {
 					g_serverListLoaded = true;
 					return;
 				}
 			}
-			INFO_LOG(Log::sceNet, "Failed to load cached adhoc server list %s from cache, falling back.", g_Config.sAdhocServerListUrl.c_str());
+			INFO_LOG(Log::sceNet, "Failed to load cached adhoc server list %s from cache, falling back.", url.c_str());
 			LoadFallbackServerList();
 			return;
 		}
 
-		// Download the list.
-		auto dl = g_DownloadManager.StartDownload(g_Config.sAdhocServerListUrl, Path(), http::RequestFlags::Cached24H, nullptr, "adhoc-servers", [url = g_Config.sAdhocServerListUrl](http::Request &request) {
-			if (request.Failed()) {
-				ERROR_LOG(Log::sceNet, "Failed to download adhoc server list from %s, falling back.", url.c_str());
-				LoadFallbackServerList();
-				return;
-			}
-
-			INFO_LOG(Log::sceNet, "Successfully downloaded adhoc server list from %s", url.c_str());
-
-			std::string json;
-			request.buffer().TakeAll(&json);
-			if (!ParseServerListEntriesJSON(std::string_view(json.data(), json.size()))) {
-				LoadFallbackServerList();
-				return;
-			}
-		});
+		DownloadServerList(url);
 		g_serverListLoaded = true;
 	} else if (!g_Config.sAdhocServerListUrl.empty()) {
 		// Try to read local file.
@@ -1994,6 +2035,12 @@ u32 sceNetAdhocInit(MIPSState *mips) {
 			g_OSD.Show(OSDType::MESSAGE_WARNING, n->T("Built-in adhoc server does not currently support UDP"), 20.0f, "udp built-in server warning");
 		}
 
+		// Extra instances use a MAC made from their instance number instead (see getLocalMac).
+		if (PPSSPP_ID <= 1 && !IsUsableMAC(g_Config.sMACAddress)) {
+			WARN_LOG(Log::sceNet, "MAC address %s may not work for ad hoc (group bit set, broadcast, zero or malformed)", g_Config.sMACAddress.c_str());
+			g_OSD.Show(OSDType::MESSAGE_WARNING, n->T("InvalidMacAddress", "Some players may not be able to connect to this MAC address. Generate a new one in Networking settings."), 20.0f, "invalid mac warning");
+		}
+
 		if (g_Config.bEnableWlan) {
 			std::string_view modeStr = serverHasRelay ? n->T("Relay server mode") : n->T("P2P mode");
 			g_OSD.Show(OSDType::MESSAGE_INFO, ApplySafeSubstitutions("%1: %2", n->T("Ad Hoc multiplayer"), modeStr), 0.0f, "adhoc started");
@@ -2152,7 +2199,10 @@ int NetAdhocPdpCreate(const char *mac, int port, int bufferSize, u32 flag, bool 
 
 	const SceNetEtherAddr *requestedMac = (const SceNetEtherAddr *)mac;
 	// These three failures use up a socket ID on a PSP (pspautotests net/adhoc/pdp).
-	if (adhocctlCurrentMode == ADHOCCTL_MODE_NONE || isZeroMAC(requestedMac) || (requestedMac->data[0] & 1) != 0) {
+	// Deliberately not like a PSP: other addresses with the group bit set (odd first byte) are let through. A
+	// PSP only takes its own MAC, which never has the bit set, but ours can (PPSSPP configs from before
+	// September 2020). The same goes for PtpOpen and PtpListen.
+	if (adhocctlCurrentMode == ADHOCCTL_MODE_NONE || isZeroMAC(requestedMac) || isBroadcastMAC(requestedMac)) {
 		DEBUG_LOG(Log::sceNet, "%s: invalid mac address supplied", __func__);
 		SkipAdhocSocketId();
 		return SCE_NET_ADHOC_ERROR_INVALID_ADDR;
@@ -2303,8 +2353,11 @@ int sceNetAdhocPdpSend(MIPSState *mips, int id, const char *mac, u32 port, void 
 	if (id <= 0 || id > MAX_SOCKET || adhocSockets[id - 1] == NULL) {
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_SOCKET_ID, "invalid socket id");
 	}
-	// Broadcast is the only multicast address allowed.
-	if (isZeroMAC(daddr) || ((daddr->data[0] & 1) != 0 && !isBroadcastMAC(daddr))) {
+	// Deliberately not like a PSP: it refuses every address with the group bit set (odd first byte) other than
+	// broadcast (pspautotests net/adhoc/pdp, "Multicast mac"). We also allow one that is ours or a known peer's,
+	// since PPSSPP configs from before September 2020 can have such a MAC.
+	uint32_t peerIP;
+	if (isZeroMAC(daddr) || ((daddr->data[0] & 1) != 0 && !isBroadcastMAC(daddr) && !resolveMAC(daddr, &peerIP))) {
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ADDR, "invalid address");
 	}
 	if (dport == 0 || dport == 0xFFFF) {
@@ -2650,10 +2703,8 @@ int NetAdhoc_SetSocketAlert(int id, s32_le flag) {
 	return 0;
 }
 
-// Flags seems to be bitmasks of ADHOC_F_ALERT... (need more games to test this)
+// Flags are bitmasks of ADHOC_F_ALERT... (pspautotests net/adhoc/alerts and edges).
 int sceNetAdhocSetSocketAlert(MIPSState *mips, int id, int flag) {
- 	WARN_LOG_REPORT_ONCE(sceNetAdhocSetSocketAlert, Log::sceNet, "UNTESTED sceNetAdhocSetSocketAlert(%d, %08x) at %08x", id, flag, mips->pc);
-
 	int retval = NetAdhoc_SetSocketAlert(id, flag);
 	return hleDelayResult(hleLogDebug(Log::sceNet, retval), "set socket alert delay", 1000);
 }
@@ -3618,7 +3669,7 @@ static int sceNetAdhocctlJoinEnterGameMode(MIPSState *mips, const char * group_n
 	char grpName[ADHOCCTL_GROUPNAME_LEN + 1] = { 0 };
 	if (group_name)
 		memcpy(grpName, group_name, ADHOCCTL_GROUPNAME_LEN); // For logging purpose, must not be truncated
-	WARN_LOG_REPORT_ONCE(sceNetAdhocctlJoinEnterGameMode, Log::sceNet, "UNTESTED sceNetAdhocctlJoinEnterGameMode(%s, %s, %i, %i) at %08x", grpName, mac2str((SceNetEtherAddr*)hostMac).c_str(), timeout, flag, mips->pc);
+	INFO_LOG(Log::sceNet, "sceNetAdhocctlJoinEnterGameMode(%s, %s, %i, %i) at %08x", grpName, mac2str((SceNetEtherAddr*)hostMac).c_str(), timeout, flag, mips->pc);
 
 	if (!netAdhocctlInited)
 		return hleLogError(Log::sceNet, SCE_NET_ADHOCCTL_ERROR_NOT_INITIALIZED, "not initialized");
@@ -3667,6 +3718,28 @@ int sceNetAdhocctlCreateEnterGameModeMin(MIPSState *mips, const char *group_name
 		return hleLogError(Log::sceNet, SCE_NET_ADHOCCTL_ERROR_INVALID_ARG, "bad minimum");
 	}
 	return hleLogDebug(Log::sceNet, NetAdhocctl_CreateEnterGameMode(group_name, game_type, num_members, membersAddr, timeout, flag));
+}
+
+NetAdhocReportState NetAdhoc_GetReportState() {
+	NetAdhocReportState state{};
+	state.inited = netAdhocInited;
+	state.ctlInited = netAdhocctlInited;
+	state.matchingInited = netAdhocMatchingInited;
+	state.gameMode = netAdhocGameModeEntered;
+	state.ctlState = adhocctlState;
+	state.relay = serverHasRelay && !relayDisabled;
+	for (int i = 0; i < MAX_SOCKET; i++) {
+		const AdhocSocket *sock = adhocSockets[i];
+		if (!sock) {
+			continue;
+		}
+		if (sock->type == SOCK_PDP) {
+			state.pdpSockets++;
+		} else if (sock->type == SOCK_PTP) {
+			state.ptpSockets++;
+		}
+	}
+	return state;
 }
 
 // Leaves adhocctl, the group and matching running: a PSP stays in its group through sceNetAdhocTerm
@@ -4023,7 +4096,8 @@ static int sceNetAdhocPtpOpen(MIPSState *mips, const char *srcmac, int sport, co
 	if (saddr == NULL || daddr == NULL || flag != 0) {
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ARG, "invalid arg");
 	}
-	if (netAdhocInited && (isZeroMAC(saddr) || (saddr->data[0] & 1) != 0 || isZeroMAC(daddr))) {
+	// Deliberately not like a PSP: a local MAC with the group bit set is let through (see NetAdhocPdpCreate).
+	if (netAdhocInited && (isZeroMAC(saddr) || isBroadcastMAC(saddr) || isZeroMAC(daddr))) {
 		SkipAdhocSocketId();
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ADDR, "invalid address");
 	}
@@ -4496,7 +4570,8 @@ static int sceNetAdhocPtpListen(MIPSState *mips, const char *srcmac, int sport, 
 	if (saddr == NULL || flag != 0) {
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ARG, "invalid arg");
 	}
-	if (netAdhocInited && (isZeroMAC(saddr) || (saddr->data[0] & 1) != 0)) {
+	// Deliberately not like a PSP: a local MAC with the group bit set is let through (see NetAdhocPdpCreate).
+	if (netAdhocInited && (isZeroMAC(saddr) || isBroadcastMAC(saddr))) {
 		return hleLogError(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ADDR, "invalid address");
 	}
 	// A PSP takes a buffer size of 0 or -1 (pspautotests net/adhoc/ptp, edges); give the host one segment's worth.
@@ -5048,7 +5123,6 @@ static int sceNetAdhocGameModeDeleteReplica(MIPSState *mips, int id) {
 }
 
 int sceNetAdhocGetSocketAlert(MIPSState *mips, int id, u32 flagPtr) {
-	WARN_LOG_REPORT_ONCE(sceNetAdhocGetSocketAlert, Log::sceNet, "UNTESTED sceNetAdhocGetSocketAlert(%i, %08x) at %08x", id, flagPtr, mips->pc);
 	if (!Memory::IsValidAddress(flagPtr))
 		return hleLogDebug(Log::sceNet, SCE_NET_ADHOC_ERROR_INVALID_ARG, "invalid arg");
 
@@ -5400,7 +5474,7 @@ static int sceNetAdhocctlGetAddrByName(MIPSState *mips, const char *nickName, u3
 	memcpy(nckName, nickName, ADHOCCTL_NICKNAME_LEN); // Copied to null-terminated var to prevent unexpected behaviour on Logs
 	nckName[ADHOCCTL_NICKNAME_LEN - 1] = 0;
 
-	WARN_LOG_REPORT_ONCE(sceNetAdhocctlGetAddrByName, Log::sceNet, "UNTESTED sceNetAdhocctlGetAddrByName(%s, [%08x]=%d/%zu, %08x) at %08x", nckName, sizeAddr, buflen ? *buflen : -1, sizeof(SceNetAdhocctlPeerInfoEmu), bufAddr, mips->pc);
+	INFO_LOG(Log::sceNet, "sceNetAdhocctlGetAddrByName(%s, [%08x]=%d/%zu, %08x) at %08x", nckName, sizeAddr, buflen ? *buflen : -1, sizeof(SceNetAdhocctlPeerInfoEmu), bufAddr, mips->pc);
 
 	// Library initialized
 	if (netAdhocctlInited)

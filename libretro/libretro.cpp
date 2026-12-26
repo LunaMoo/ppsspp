@@ -133,6 +133,44 @@ namespace Libretro
    bool g_pendingBoot = false;
    std::string g_bootErrorString;
 
+   struct PendingCheat {
+      unsigned index;
+      bool enabled;
+      std::string code;
+   };
+   static struct {
+      bool reset = false;
+      std::vector<PendingCheat> codes;
+   } pendingCheats;
+
+   // Rumble: hand PPSSPP's emulated vibration (set by the CwCheat 0xA0/0xA1
+   // codes, which plugins can drive by writing to RAM) to the frontend.
+   static retro_rumble_interface rumble{};
+   static bool rumbleQueried = false;
+   static uint16_t rumbleSent[2] = { 0xFFFF, 0xFFFF };
+
+   static void SendRumble(unsigned motor, uint16_t strength) {
+      if (rumble.set_rumble_state && rumbleSent[motor] != strength) {
+         rumble.set_rumble_state(0, motor == 0 ? RETRO_RUMBLE_STRONG : RETRO_RUMBLE_WEAK, strength);
+         rumbleSent[motor] = strength;
+      }
+   }
+
+   static void UpdateRumble() {
+      if (!rumbleQueried) {
+         rumbleQueried = true;
+         if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble))
+            rumble.set_rumble_state = nullptr;
+      }
+      SendRumble(0, sceCtrlGetLeftVibration());
+      SendRumble(1, sceCtrlGetRightVibration());
+   }
+
+   static void StopRumble() {
+      SendRumble(0, 0);
+      SendRumble(1, 0);
+   }
+
    static bool detectVsyncSwapInterval = false;
    static bool detectVsyncSwapIntervalOptShown = true;
    static bool softwareRenderInitHack = false;
@@ -528,6 +566,7 @@ extern int DefaultDepthRaster();
 
 static void check_variables(CoreParameter &coreParam)
 {
+
    check_dynamic_variables(coreParam);
 
    struct retro_variable var = {0};
@@ -663,6 +702,10 @@ static void check_variables(CoreParameter &coreParam)
       else
          g_Config.bEnableCheats = true;
    }
+
+   var.key = "ppsspp_cheats_refresh";
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+      g_Config.iCwCheatRefreshIntervalMs = atoi(var.value);
 
    var.key = "ppsspp_psp_model";
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
@@ -1459,7 +1502,7 @@ namespace Libretro {
       // gotta do the backbuffer bind somewhere.
       using namespace Draw;
       if (draw) {
-         draw->BindFramebufferAsRenderTarget(draw->GetPrimarySwapchain(), {RPAction::CLEAR, RPAction::CLEAR, RPAction::CLEAR}, "BackBuffer");
+         draw->BindFramebufferAsRenderTarget(draw->GetPrimarySwapchain(), {RPAction::CLEAR, RPAction::CLEAR, RPAction::CLEAR, 0xFF000000}, "BackBuffer");
       }
 
       if (gpu && draw) {
@@ -1561,6 +1604,7 @@ namespace Libretro {
             sleep_ms(1, "libretro-boot-drain");
          g_pendingBoot = false;
       }
+      pendingCheats = {};
       // A state queued for the boot is stale now.
       free(unserialize_data);
       unserialize_data = nullptr;
@@ -1668,6 +1712,7 @@ bool retro_load_game(const struct retro_game_info *game) {
 }
 
 void retro_unload_game(void) {
+   Libretro::StopRumble();
    if (Libretro::useEmuThread) {
       Libretro::EmuThreadStop();
    }
@@ -1813,6 +1858,7 @@ void retro_run(void) {
       switch (state) {
       case BootState::Failed:
          g_pendingBoot = false;
+         pendingCheats = {};
          ERROR_LOG(Log::Boot, "%s", g_bootErrorString.c_str());
          environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
          return;
@@ -1835,6 +1881,15 @@ void retro_run(void) {
       coreState = CORE_RUNNING_CPU;
       g_bootErrorString.clear();
       g_pendingBoot = false;
+
+      // RetroArch sends a reset even with no codes. Leave the game's own INI alone in that case.
+      if (pendingCheats.reset && !pendingCheats.codes.empty()) {
+         retro_cheat_reset();
+      }
+      for (const auto &cheat : pendingCheats.codes) {
+         retro_cheat_set(cheat.index, cheat.enabled, cheat.code.c_str());
+      }
+      pendingCheats = {};
 
       if (unserialize_data) {
          retro_unserialize(unserialize_data, unserialize_size);
@@ -1864,6 +1919,7 @@ void retro_run(void) {
 
    // Process input.
    retro_input();
+   UpdateRumble();
 
    // The shared VR renderer's camera state is consumed by the emulation thread.
    if (useEmuThread && (Libretro::VRRequested() || Libretro::VRActive()))
@@ -1984,6 +2040,13 @@ size_t retro_get_memory_size(unsigned id)
 }
 
 void retro_cheat_reset(void) {
+   // The loader is still filling in g_paramSFO during boot. GetDiscID() would cache a fake ID.
+   if (!PSP_IsInited()) {
+      pendingCheats.codes.clear();
+      pendingCheats.reset = g_pendingBoot;
+      return;
+   }
+
    // Init Cheat Engine
    CWCheatEngine cheatEngineObj(g_paramSFO.GetDiscID());
    CWCheatEngine *cheatEngine = &cheatEngineObj;
@@ -2007,6 +2070,16 @@ void retro_cheat_reset(void) {
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char *code) {
+   if (!code) {
+      return;
+   }
+   if (!PSP_IsInited()) {
+      if (g_pendingBoot) {
+         pendingCheats.codes.push_back({index, enabled, code});
+      }
+      return;
+   }
+
    // Initialize Cheat Engine
    CWCheatEngine cheatEngineObj(g_paramSFO.GetDiscID());
    CWCheatEngine *cheatEngine = &cheatEngineObj;
@@ -2053,6 +2126,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code) {
    }
 
    // Add or Replace the Cheat
+   if (cheats.empty()) {
+      cheats.emplace_back();
+   }
    if (index + 1 < cheats.size()) {
       cheats[index + 1]=cheat.str();
    } else {
@@ -2063,8 +2139,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char *code) {
    FILE *outFile = File::OpenCFile(file, "wb");
    if (outFile != nullptr) {
       fprintf(outFile, "_S %s\n", g_paramSFO.GetDiscID().c_str());
-      for (const std::string &cheat : cheats) {
-         fprintf(outFile, "_C%s\n", cheat.c_str());
+      // The first split field is the header, so cheat index 0 starts at field 1.
+      for (size_t i = 1; i < cheats.size(); ++i) {
+         fprintf(outFile, "_C%s\n", cheats[i].c_str());
       }
       fclose(outFile);
    }

@@ -178,8 +178,20 @@ enum {
 
 class Path;
 
+// The version of the OpenGL, Vulkan and Metal shader caches on disk, shared so one bump invalidates all three.
+// Bump it when anything they store changes meaning: the shader IDs (ShaderId.h), or the Vulkan and Metal
+// pipeline keys and vertex format IDs.
+// LessHackishBranch stores 64-bit GPU use flags in the cache headers, a different layout from master's, and
+// official builds can share the same cache folder. So this branch numbers its caches from 200, apart from
+// master's. When master bumps its number, bump this one too.
+constexpr uint32_t SHADER_CACHE_VERSION = 200;
+
 // The shader caches end in a checksum of everything before it, so a damaged file gets rebuilt instead of loaded.
-// Appends it to a cache that has just been written and closed.
-bool AppendShaderCacheChecksum(const Path &filename);
+// A cache is written to a temporary file of its own and then moved into place, so that processes saving the same
+// game's cache at once (headless runs in parallel) don't write over each other in one file: the last one wins.
+// BeginShaderCacheSave returns null if the file can't be created. FinishShaderCacheSave closes it, and if ok and
+// the checksum is written, moves it into place; otherwise it deletes it.
+FILE *BeginShaderCacheSave(const Path &filename, Path *tempFilename);
+bool FinishShaderCacheSave(FILE *f, bool ok, const Path &tempFilename, const Path &filename);
 // False if the file or its checksum is missing, or the checksum doesn't match.
 bool VerifyShaderCacheChecksum(const Path &filename);

@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
+#include <random>
 #include <set>
 #include <type_traits>
 #include <sstream>
@@ -159,24 +160,40 @@ int DefaultDepthRaster() {
 #endif
 }
 
-std::string CreateRandMAC() {
-	std::stringstream randStream;
-	srand(time(nullptr));
-	for (int i = 0; i < 6; i++) {
-		u32 value = rand() % 256;
-		if (i == 0) {
-			// Making sure the 1st 2-bits on the 1st byte of OUI are zero to prevent issue with some games (ie. Gran Turismo)
-			value &= 0xfc;
-		}
-		if (value <= 15)
-			randStream << '0' << std::hex << value;
-		else
-			randStream << std::hex << value;
-		if (i < 5) {
-			randStream << ':'; //we need a : between every octet
-		}
+bool IsValidMAC(const std::string &str) {
+	uint8_t mac[6];
+	if (str.size() != 17 || !ParseMacAddress(str, mac)) {
+		return false;
 	}
-	return randStream.str();
+	const bool zero = (mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) == 0;
+	const bool broadcast = (mac[0] & mac[1] & mac[2] & mac[3] & mac[4] & mac[5]) == 0xFF;
+	return !zero && !broadcast;
+}
+
+bool IsUsableMAC(const std::string &str) {
+	uint8_t mac[6];
+	// A PSP refuses to PDP send to an address with the group (multicast) bit set, other than broadcast
+	// (pspautotests net/adhoc/pdp).
+	return IsValidMAC(str) && ParseMacAddress(str, mac) && (mac[0] & 1) == 0;
+}
+
+std::string CreateRandMAC() {
+	// Seeding rand() with the time gave two instances started in the same second the same address.
+	std::random_device rd;
+	// Mix in the clock too, in case random_device is deterministic (as on some older MinGW).
+	uint64_t t = time_now_raw();
+	std::seed_seq seed{ rd(), rd(), (uint32_t)t, (uint32_t)(t >> 32) };
+	std::mt19937 gen(seed);
+	std::uniform_int_distribution<int> dist(0, 255);
+	uint8_t mac[6];
+	do {
+		for (int i = 0; i < 6; i++) {
+			mac[i] = (uint8_t)dist(gen);
+		}
+		// Clear the group bit (see IsUsableMAC) and the locally-administered bit (Gran Turismo has trouble with it).
+		mac[0] &= 0xfc;
+	} while ((mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5]) == 0);
+	return StringFromFormat("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
 static int DefaultCpuCore() {
@@ -469,6 +486,8 @@ static constexpr ConfigSetting generalSettings[] = {
 		.Label(I18NCat::SYSTEM, "Cache full ISO in RAM"),
 	ConfigSetting("AutoUpgradeFirmware", SETTING(g_Config, bAutoUpgradeFirmware), true, CfgFlag::DEFAULT),
 	ConfigSetting("PackFormat", SETTING(g_Config, iPackFormat), 0, CfgFlag::DEFAULT),
+	ConfigSetting("LaunchXmbAtStartup", SETTING(g_Config, bLaunchXmbAtStartup), false, CfgFlag::DEFAULT)
+		.Label(I18NCat::SYSTEM, "Launch XMB at startup"),
 	ConfigSetting("CSOPreset", SETTING(g_Config, iCSOPreset), 0, CfgFlag::DEFAULT),
 	ConfigSetting("CHDPreset", SETTING(g_Config, iCHDPreset), 1, CfgFlag::DEFAULT),
 	ConfigSetting("PBPPreset", SETTING(g_Config, iPBPPreset), 1, CfgFlag::DEFAULT),
@@ -487,6 +506,8 @@ static constexpr ConfigSetting generalSettings[] = {
 	ConfigSetting("RemoteDebuggerOnStartup", SETTING(g_Config, bRemoteDebuggerOnStartup), false, CfgFlag::DEFAULT),
 	ConfigSetting("RemoteDebuggerLocal", SETTING(g_Config, bRemoteDebuggerLocal), false, CfgFlag::DEFAULT)
 		.Label(I18NCat::DEVELOPER, "Use locally hosted remote debugger"),
+	ConfigSetting("RemoteDebuggerAnyOrigin", SETTING(g_Config, bRemoteDebuggerAnyOrigin), false, CfgFlag::DEFAULT)
+		.Label(I18NCat::DEVELOPER, "Allow debugger connections from any origin"),
 	ConfigSetting("RemoteTab", SETTING(g_Config, bRemoteTab), false, CfgFlag::DEFAULT),
 	ConfigSetting("RemoteISOSharedDir", SETTING(g_Config, sRemoteISOSharedDir), "", CfgFlag::DEFAULT),
 	ConfigSetting("RemoteISOShareType", SETTING(g_Config, iRemoteISOShareType), (int)RemoteISOShareType::RECENT, CfgFlag::DEFAULT),
@@ -1020,6 +1041,9 @@ static constexpr ConfigSetting graphicsSettings[] = {
 		.Label(I18NCat::GRAPHICS, "Auto FrameSkip").OnChanged(&OnAutoFrameSkipChanged),
 	ConfigSetting("StereoRendering", SETTING(g_Config, bStereoRendering), false, CfgFlag::PER_GAME)
 		.Label(I18NCat::GRAPHICS, "Stereo rendering"),
+	// Of the default, 6.5 cm at the game's world scale (compatvr.ini).
+	ConfigSetting("StereoSeparation", SETTING(g_Config, fStereoSeparation), 100.0f, CfgFlag::PER_GAME)
+		.Label(I18NCat::GRAPHICS, "Stereo separation").Range(0.0f, 500.0f, 10.0f).Units("%"),
 	ConfigSetting("StereoToMonoShader", SETTING(g_Config, sStereoToMonoShader), "RedBlue", CfgFlag::PER_GAME),
 	// Read before the new settings, which use them as defaults.
 	ConfigSetting("FrameRate", SETTING(g_Config, iLegacyFpsLimit1), 0, CfgFlag::PER_GAME | CfgFlag::DONT_SAVE),
@@ -1539,7 +1563,7 @@ static constexpr ConfigSetting networkSettings[] = {
 		.Label(I18NCat::DEVELOPER, "Don't download infra-dns.json"),
 	ConfigSetting("proAdhocServerList", SETTING(g_Config, vCustomAdhocServerList), &emptyList, CfgFlag::DEFAULT),  // Customizable server list.
 	ConfigSetting("RelayAdhocServerList", SETTING(g_Config, vCustomAdhocServerListWithRelay), &emptyList, CfgFlag::DEFAULT),  // Customizable server list.
-	ConfigSetting("AdhocServerListUrl", SETTING(g_Config, sAdhocServerListUrl), "http://metadata.ppsspp.org/adhoc-servers.json", CfgFlag::DEFAULT),  // URL for the server list. Can be set to a local path too.
+	ConfigSetting("AdhocServerListUrl", SETTING(g_Config, sAdhocServerListUrl), Config::ADHOC_SERVER_LIST_URL, CfgFlag::DEFAULT),  // URL for the server list. Can be set to a local path too.
 	ConfigSetting("EnableNetworkChat", SETTING(g_Config, bEnableNetworkChat), false, CfgFlag::PER_GAME)
 		.Label(I18NCat::NETWORKING, "Enable network chat"),
 	ConfigSetting("ChatButtonPosition", SETTING(g_Config, iChatButtonPosition), (int)ScreenEdgePosition::BOTTOM_LEFT, CfgFlag::PER_GAME)
@@ -1945,6 +1969,12 @@ void Config::Load(const char *iniFileName, const char *controllerIniFilename) {
 
 	// For iOS, issue #19211
 	TryUpdateSavedPath(&currentDirectory);
+	for (std::string *audioFile : { &sAchievementsUnlockAudioFile, &sAchievementsLeaderboardSubmitAudioFile }) {
+		Path path(*audioFile);
+		if (!path.empty() && TryUpdateSavedPath(&path)) {
+			*audioFile = path.ToString();
+		}
+	}
 
 	Section *log = iniFile.GetOrCreateSection(logSectionName);
 
@@ -1965,6 +1995,11 @@ void Config::Load(const char *iniFileName, const char *controllerIniFilename) {
 			WARN_LOG(Log::Config, "Forcing JIT off due to unavailablility");
 			iCpuCore = (int)CPUCore::IR_INTERPRETER;
 		}
+	}
+
+	// The ini keeps the old default URL, so move it to the new one. A URL the user set stays.
+	if (sAdhocServerListUrl == ADHOC_SERVER_LIST_URL_STATIC) {
+		sAdhocServerListUrl = ADHOC_SERVER_LIST_URL;
 	}
 
 	if (iMaxRecent > 0) {

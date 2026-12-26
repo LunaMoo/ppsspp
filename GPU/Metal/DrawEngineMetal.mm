@@ -288,6 +288,8 @@ DrawEngineMetal::Pipeline *DrawEngineMetal::GetOrCreatePipeline(const MetalPipel
 	pipeline->fragmentArrayTextureMask = fs->info.arrayTextureMask;
 	pipeline->fragmentTextureMask = fs->info.textureMask;
 	pipeline->state = [MetalPipelineState new];
+	// Both stages read the view mask, which is only set for multiview pipelines.
+	pipeline->state.multiview = vs->info.multiview || fs->info.multiview;
 	pipeline->format = format;
 	pipelines_.Insert(key, pipeline);
 	gpuStats.totals.numPipelinesCreated++;
@@ -309,6 +311,10 @@ DrawEngineMetal::Pipeline *DrawEngineMetal::GetOrCreatePipeline(const MetalPipel
 	blend.value = key.blend;
 	MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
 	desc.vertexDescriptor = vd;
+	if (vs->info.multiview) {
+		// Layered rendering needs the primitive class on macOS. Everything is drawn as triangles.
+		desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+	}
 	desc.rasterSampleCount = format.sampleCount;
 	desc.depthAttachmentPixelFormat = format.depth;
 	desc.stencilAttachmentPixelFormat = format.stencil;
@@ -607,7 +613,7 @@ static inline void BindTexture(MetalRenderManager *rm, __unsafe_unretained id<MT
 void DrawEngineMetal::BindResources(const Pipeline *pipeline, bool pixelMapped) {
 	uint64_t dirty = shaderManager_->UpdateUniforms(framebufferManager_->UseBufferedRendering(), pixelMapped);
 	if ((dirty & DIRTY_BASE_UNIFORMS) || !baseUBO_.buffer || uboFrame_ != rm_->FrameNumber()) {
-		baseUBO_ = rm_->Push().Push(&shaderManager_->BaseUniforms(), sizeof(UB_VS_FS_Base), 256);
+		baseUBO_ = rm_->Push().Push(shaderManager_->BaseUniforms(), ShaderManagerMetal::BaseBufferSize(), 256);
 	}
 	if ((dirty & DIRTY_LIGHT_UNIFORMS) || !lightUBO_.buffer || uboFrame_ != rm_->FrameNumber()) {
 		lightUBO_ = rm_->Push().Push(&shaderManager_->LightUniforms(), sizeof(UB_VS_Lights), 256);
@@ -665,7 +671,7 @@ void DrawEngineMetal::Flush() {
 	GEPrimitiveType prim = prevPrim_;
 
 	// Metal's provoking vertex is the first one, so flat shading goes through software transform.
-	bool provokingVertexOk = gstate.getShadeMode() != GE_SHADE_FLAT;
+	bool provokingVertexOk = !NeedsProvokingVertex();
 	bool useHWTransform = CanUseHardwareTransform(prim) && provokingVertexOk;
 	if (clipInfoFlags_ & ClipInfoFlags::Valid) {
 		if (clipInfoFlags_ & ClipInfoFlags::SoftClipCull) {
